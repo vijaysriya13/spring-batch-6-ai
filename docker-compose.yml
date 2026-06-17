@@ -1,0 +1,53 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: ingestion-postgres
+    environment:
+      POSTGRES_DB: ingestion
+      POSTGRES_USER: ingest
+      POSTGRES_PASSWORD: ingest
+    ports:
+      - "5433:5432"   # host 5433 -> container 5432 (5432 may be used by another project)
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ingest -d ingestion"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  orchestrator:
+    build: ./orchestrator
+    image: example/orchestrator:1.0.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ingestion
+      SPRING_DATASOURCE_USERNAME: ingest
+      SPRING_DATASOURCE_PASSWORD: ingest
+      INGESTION_DATA_DIR: /data
+    ports:
+      - "8088:8080"   # host 8088 -> container 8080
+    volumes:
+      - ./data:/data
+
+  # Scale with: docker compose up -d --scale ingestion=3 ingestion
+  # No published host port (would collide when scaled). Reach a pod's REST via:
+  #   docker compose exec ingestion curl -s localhost:8080/api/ingestion/status
+  ingestion:
+    build: ./ingestion
+    image: example/ingestion:1.0.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ingestion
+      SPRING_DATASOURCE_USERNAME: ingest
+      SPRING_DATASOURCE_PASSWORD: ingest
+      INGESTION_DATA_DIR: /data
+    volumes:
+      - ./data:/data:ro
+
+volumes:
+  pgdata:

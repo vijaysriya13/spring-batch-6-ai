@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: orchestrator
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ingestion}
+    username: ${SPRING_DATASOURCE_USERNAME:ingest}
+    password: ${SPRING_DATASOURCE_PASSWORD:ingest}
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    # V1 = app tables, V2 = Spring Batch 6 metadata tables (used by the ingestion workers)
+
+server:
+  port: 8080
+
+ingestion:
+  orchestrator:
+    data-dir: ${INGESTION_DATA_DIR:./data}
+    file-type: ACCOUNT          # files discovered in data-dir are treated as this type
+    file-glob: "*.csv"
+    chunk-size: 5000            # data rows per chunk
+    has-header: true
+    # scheduling
+    discovery-cron: "0 0 * * * *"        # hourly file discovery (the "every hour" requirement)
+    reaper-fixed-delay-ms: 15000          # reaper tick
+    cleanup-fixed-delay-ms: 3600000       # heartbeat cleanup tick (hourly)
+    # leasing / liveness
+    heartbeat-timeout-seconds: 45         # worker considered DEAD if no heartbeat within this window
+    max-attempts: 3                       # chunk retries before terminal FAILED
+    heartbeat-retention-hours: 24         # DEAD worker rows older than this are purged
+
+logging:
+  level:
+    org.example.orchestrator: INFO

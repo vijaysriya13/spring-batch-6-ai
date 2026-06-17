@@ -1,0 +1,37 @@
+spring:
+  application:
+    name: ingestion
+  # Boot's batch autoconfig unconditionally registers an in-memory ResourcelessJobRepository;
+  # we exclude it and own the (JDBC) batch infrastructure in BatchConfig.
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.batch.autoconfigure.BatchAutoConfiguration
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ingestion}
+    username: ${SPRING_DATASOURCE_USERNAME:ingest}
+    password: ${SPRING_DATASOURCE_PASSWORD:ingest}
+  flyway:
+    enabled: false              # orchestrator owns the schema
+  batch:
+    jdbc:
+      initialize-schema: never  # tables created by the orchestrator
+    job:
+      enabled: false            # jobs are launched manually per claimed chunk
+
+server:
+  port: 8080
+
+ingestion:
+  worker:
+    # stable worker id; restarts reuse the same heartbeat row. Falls back to hostname.
+    worker-id: ${WORKER_ID:}
+    poll-fixed-delay-ms: 15000      # how often to look for claimable chunks
+    heartbeat-seconds: 10           # heartbeat upsert interval
+    lease-seconds: 60               # chunk lease duration
+    chunk-commit-interval: 500      # Spring Batch commit interval
+    skip-limit: 1000000             # max skipped rows per chunk before the step fails
+    max-attempts: 3                 # chunk attempts before terminal FAILED
+
+logging:
+  level:
+    org.example.ingestion: INFO
