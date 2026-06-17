@@ -9,7 +9,9 @@ public record ChunkWork(
         int chunkIndex,
         String filePath,
         String fileType,
-        long startLine,   // 1-based data line (excludes header)
+        long startLine,    // 1-based data line (excludes header); kept for line-number reporting
         int lineCount,
-        int attempts) {
+        int attempts,
+        long startByte,    // byte offset of the first line in this chunk
+        long endByte) {    // byte offset of the first byte AFTER this chunk (exclusive)
 }

@@ -1,6 +1,7 @@
 package org.example.ingestion.job;
 
 import org.example.ingestion.configuration.IngestionProperties;
+import org.example.ingestion.service.FileSourceFactory;
 import org.example.ingestion.util.ChunkAwareLineReader;
 import org.example.ingestion.util.MetricsListener;
 import org.example.ingestion.util.SkipRowListener;
@@ -19,7 +20,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import javax.sql.DataSource;
-import java.nio.file.Path;
+import java.io.IOException;
+import java.io.InputStream;
 
 /**
  * Generic Spring Batch job skeleton for chunk-scoped CSV ingestion. Subclass per CSV type
@@ -35,17 +37,20 @@ public abstract class AbstractIngestionJob<T> {
     protected final DataSource dataSource;
     protected final JdbcTemplate jdbcTemplate;
     protected final IngestionProperties props;
+    protected final FileSourceFactory fileSourceFactory;
 
     protected AbstractIngestionJob(JobRepository jobRepository,
                                    PlatformTransactionManager transactionManager,
                                    DataSource dataSource,
                                    JdbcTemplate jdbcTemplate,
-                                   IngestionProperties props) {
+                                   IngestionProperties props,
+                                   FileSourceFactory fileSourceFactory) {
         this.jobRepository = jobRepository;
         this.transactionManager = transactionManager;
         this.dataSource = dataSource;
         this.jdbcTemplate = jdbcTemplate;
         this.props = props;
+        this.fileSourceFactory = fileSourceFactory;
     }
 
     // ---- extension points ----
@@ -78,8 +83,13 @@ public abstract class AbstractIngestionJob<T> {
         // JobInstanceAlreadyComplete collisions; retries are fresh instances).
         String runKey = work.chunkId() + "-" + System.nanoTime();
 
-        ChunkAwareLineReader reader = new ChunkAwareLineReader(
-                Path.of(work.filePath()), hasHeader(), work.startLine(), work.lineCount());
+        InputStream chunkStream;
+        try {
+            chunkStream = fileSourceFactory.openChunk(work.filePath(), work.startByte(), work.endByte());
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot open chunk " + work.chunkId(), e);
+        }
+        ChunkAwareLineReader reader = new ChunkAwareLineReader(chunkStream, work.lineCount(), work.startLine());
 
         ItemProcessor<RawRow, T> processor = this::mapAndValidate;
 

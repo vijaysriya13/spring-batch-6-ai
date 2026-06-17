@@ -37,12 +37,14 @@ function Query-Psql([string]$sql) {
 
 function Reset-DbState {
     Write-Host "  Resetting DB..." -NoNewline
-    # Target accounts.csv manifest only - avoids touching any other manifests in the table
+    # Delete the manifest entirely so the orchestrator re-inserts it on startup and calls
+    # partition() fresh. A status-only reset is not enough: FileDiscoveryService skips any
+    # file whose (name, checksum) already exists in the table regardless of status.
     Invoke-Psql "DELETE FROM skipped_row WHERE manifest_id IN (SELECT id FROM file_manifest WHERE file_name = 'accounts.csv')"
     Invoke-Psql "DELETE FROM ingestion_chunk WHERE manifest_id IN (SELECT id FROM file_manifest WHERE file_name = 'accounts.csv')"
+    Invoke-Psql "DELETE FROM file_manifest WHERE file_name = 'accounts.csv'"
     Invoke-Psql "TRUNCATE account"
     Invoke-Psql "TRUNCATE BATCH_JOB_INSTANCE CASCADE"
-    Invoke-Psql "UPDATE file_manifest SET status = 'DISCOVERED', total_chunks = 0 WHERE file_name = 'accounts.csv'"
     Write-Host " done"
 }
 

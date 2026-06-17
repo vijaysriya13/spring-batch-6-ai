@@ -7,52 +7,41 @@ import org.springframework.batch.infrastructure.item.ItemStreamReader;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 /**
- * Reads exactly the slice of a CSV belonging to one chunk: skips the header (if present)
- * plus {@code startLine - 1} data lines, then emits {@code lineCount} raw lines. Each
- * emitted {@link RawRow} carries its 1-based file line number for skip reporting.
+ * Reads exactly {@code lineCount} lines from a pre-positioned InputStream.
  *
- * <p>A fresh instance is built per chunk, so it holds no cross-execution state.
+ * <p>The caller is responsible for seeking/ranging the stream to the chunk's {@code startByte}
+ * before construction — this reader performs no header skipping or line seeking. Each
+ * emitted {@link RawRow} carries its 1-based data line number (relative to file start,
+ * computed from {@code startLine}) for skip reporting.
+ *
+ * <p>A fresh instance is built per chunk; it holds no cross-execution state.
  */
 public class ChunkAwareLineReader implements ItemStreamReader<RawRow> {
 
-    private final Path file;
-    private final boolean hasHeader;
-    private final long startLine;   // 1-based data line
+    private final InputStream inputStream;
     private final int lineCount;
+    private final long lineNumberOffset;  // startLine - 1; first line returned gets number startLine
 
     private BufferedReader reader;
     private int remaining;
-    private long currentFileLine;   // file line number of the last line returned
+    private long currentLine;
 
-    public ChunkAwareLineReader(Path file, boolean hasHeader, long startLine, int lineCount) {
-        this.file = file;
-        this.hasHeader = hasHeader;
-        this.startLine = startLine;
+    public ChunkAwareLineReader(InputStream inputStream, int lineCount, long startLine) {
+        this.inputStream = inputStream;
         this.lineCount = lineCount;
+        this.lineNumberOffset = startLine - 1;
     }
 
     @Override
     public void open(ExecutionContext executionContext) throws ItemStreamException {
-        try {
-            reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
-            long linesToSkip = (hasHeader ? 1 : 0) + (startLine - 1);
-            long skipped = 0;
-            while (skipped < linesToSkip) {
-                if (reader.readLine() == null) {
-                    break;
-                }
-                skipped++;
-            }
-            currentFileLine = skipped;   // lines consumed so far
-            remaining = lineCount;
-        } catch (IOException e) {
-            throw new ItemStreamException("Failed to open chunk reader for " + file, e);
-        }
+        reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
+        remaining = lineCount;
+        currentLine = lineNumberOffset;
     }
 
     @Override
@@ -66,16 +55,16 @@ public class ChunkAwareLineReader implements ItemStreamReader<RawRow> {
                 return null;
             }
             remaining--;
-            currentFileLine++;
-            return new RawRow(currentFileLine, line);
+            currentLine++;
+            return new RawRow(currentLine, line);
         } catch (IOException e) {
-            throw new ItemStreamException("Failed to read chunk line in " + file, e);
+            throw new ItemStreamException("Failed to read chunk line", e);
         }
     }
 
     @Override
     public void update(ExecutionContext executionContext) {
-        // stateless across restarts: each attempt re-reads the slice from the start
+        // stateless across restarts: each attempt re-reads the slice from its startByte
     }
 
     @Override
@@ -84,7 +73,7 @@ public class ChunkAwareLineReader implements ItemStreamReader<RawRow> {
             try {
                 reader.close();
             } catch (IOException e) {
-                throw new ItemStreamException("Failed to close chunk reader for " + file, e);
+                throw new ItemStreamException("Failed to close chunk reader", e);
             }
         }
     }

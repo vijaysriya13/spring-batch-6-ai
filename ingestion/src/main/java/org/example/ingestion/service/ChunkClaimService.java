@@ -32,7 +32,7 @@ public class ChunkClaimService {
                     ORDER BY c.manifest_id, c.chunk_index
                     FOR UPDATE OF c SKIP LOCKED
                     LIMIT 1)
-            RETURNING id, manifest_id, chunk_index, start_line, line_count, attempts
+            RETURNING id, manifest_id, chunk_index, start_line, line_count, attempts, start_byte, end_byte
             """;
 
     private static final String MANIFEST_SQL =
@@ -80,7 +80,8 @@ public class ChunkClaimService {
         List<long[]> claimed = jdbc.query(CLAIM_SQL,
                 (rs, n) -> new long[]{
                         rs.getLong("id"), rs.getLong("manifest_id"), rs.getLong("chunk_index"),
-                        rs.getLong("start_line"), rs.getLong("line_count"), rs.getLong("attempts")},
+                        rs.getLong("start_line"), rs.getLong("line_count"), rs.getLong("attempts"),
+                        rs.getLong("start_byte"), rs.getLong("end_byte")},
                 workerId, leaseSeconds);
         if (claimed.isEmpty()) {
             return Optional.empty();
@@ -96,7 +97,7 @@ public class ChunkClaimService {
             return Optional.empty();
         }
         return Optional.of(new ChunkWork(
-                c[0], manifestId, (int) c[2], manifest[0], manifest[1], c[3], (int) c[4], (int) c[5]));
+                c[0], manifestId, (int) c[2], manifest[0], manifest[1], c[3], (int) c[4], (int) c[5], c[6], c[7]));
     }
 
     /** Remove any skipped-row records from a previous attempt so a retry starts clean. */

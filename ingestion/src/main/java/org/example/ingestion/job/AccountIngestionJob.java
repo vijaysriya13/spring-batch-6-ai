@@ -1,6 +1,7 @@
 package org.example.ingestion.job;
 
 import org.example.ingestion.configuration.IngestionProperties;
+import org.example.ingestion.service.FileSourceFactory;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.infrastructure.item.database.ItemPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,8 +44,9 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
                                PlatformTransactionManager transactionManager,
                                DataSource dataSource,
                                JdbcTemplate jdbcTemplate,
-                               IngestionProperties props) {
-        super(jobRepository, transactionManager, dataSource, jdbcTemplate, props);
+                               IngestionProperties props,
+                               FileSourceFactory fileSourceFactory) {
+        super(jobRepository, transactionManager, dataSource, jdbcTemplate, props, fileSourceFactory);
     }
 
     @Override

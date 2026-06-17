@@ -23,6 +23,15 @@ public class IngestionProperties {
     /** Chunk attempts before it is marked terminally FAILED. */
     private int maxAttempts = 3;
 
+    /** File source backend: LOCAL (shared volume) or COS (IBM Cloud Object Storage). */
+    private String fileSource = "LOCAL";
+
+    // --- IBM COS settings (only used when file-source=COS) ---
+    private String cosBucket = "";
+    private String cosEndpoint = "";
+    private String cosApiKey = "";
+    private String cosInstanceId = "";
+
     public String getWorkerId() { return workerId; }
     public void setWorkerId(String workerId) { this.workerId = workerId; }
 
@@ -43,4 +52,19 @@ public class IngestionProperties {
 
     public int getMaxAttempts() { return maxAttempts; }
     public void setMaxAttempts(int maxAttempts) { this.maxAttempts = maxAttempts; }
+
+    public String getFileSource() { return fileSource; }
+    public void setFileSource(String fileSource) { this.fileSource = fileSource; }
+
+    public String getCosBucket() { return cosBucket; }
+    public void setCosBucket(String cosBucket) { this.cosBucket = cosBucket; }
+
+    public String getCosEndpoint() { return cosEndpoint; }
+    public void setCosEndpoint(String cosEndpoint) { this.cosEndpoint = cosEndpoint; }
+
+    public String getCosApiKey() { return cosApiKey; }
+    public void setCosApiKey(String cosApiKey) { this.cosApiKey = cosApiKey; }
+
+    public String getCosInstanceId() { return cosInstanceId; }
+    public void setCosInstanceId(String cosInstanceId) { this.cosInstanceId = cosInstanceId; }
 }
