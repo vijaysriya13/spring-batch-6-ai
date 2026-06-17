@@ -1,4 +1,4 @@
-# benchmark.ps1 — measure ingestion throughput across chunk-size x commit-interval pairs
+# benchmark.ps1 - measure ingestion throughput across chunk-size x commit-interval pairs
 #
 # Prerequisites
 #   - docker compose is running with postgres healthy
@@ -10,7 +10,7 @@
 param([int]$Workers = 3)
 
 Set-StrictMode -Version Latest
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 
 $pairs = @(
     [PSCustomObject]@{ ChunkSize =  5000; CommitInterval =  500 }
@@ -37,12 +37,12 @@ function Query-Psql([string]$sql) {
 
 function Reset-DbState {
     Write-Host "  Resetting DB..." -NoNewline
-    # Order matters: skipped_row → FK → ingestion_chunk; batch child tables cascade from JOB_INSTANCE
-    Invoke-Psql "DELETE FROM skipped_row"
+    # Target accounts.csv manifest only - avoids touching any other manifests in the table
+    Invoke-Psql "DELETE FROM skipped_row WHERE manifest_id IN (SELECT id FROM file_manifest WHERE file_name = 'accounts.csv')"
+    Invoke-Psql "DELETE FROM ingestion_chunk WHERE manifest_id IN (SELECT id FROM file_manifest WHERE file_name = 'accounts.csv')"
     Invoke-Psql "TRUNCATE account"
     Invoke-Psql "TRUNCATE BATCH_JOB_INSTANCE CASCADE"
-    Invoke-Psql "DELETE FROM ingestion_chunk"
-    Invoke-Psql "UPDATE file_manifest SET status = 'DISCOVERED', total_chunks = 0"
+    Invoke-Psql "UPDATE file_manifest SET status = 'DISCOVERED', total_chunks = 0 WHERE file_name = 'accounts.csv'"
     Write-Host " done"
 }
 
@@ -73,7 +73,7 @@ foreach ($pair in $pairs) {
     Write-Host "  Starting orchestrator (chunk-size=$cs)..." -NoNewline
     $env:CHUNK_SIZE     = "$cs"
     $env:COMMIT_INTERVAL = "$ci"
-    docker compose up -d --force-recreate orchestrator 2>&1 | Out-Null
+    docker compose up -d --force-recreate orchestrator | Out-Null
 
     $waited = Wait-ForManifestStatus "PROCESSING" 90
     if ($waited -lt 0) {
@@ -85,7 +85,7 @@ foreach ($pair in $pairs) {
 
     # Restart ingestion workers with new commit-interval
     Write-Host "  Starting $Workers ingestion workers (commit-interval=$ci)..."
-    docker compose up -d --force-recreate --scale "ingestion=$Workers" ingestion 2>&1 | Out-Null
+    docker compose up -d --force-recreate --scale "ingestion=$Workers" ingestion | Out-Null
 
     # Poll until COMPLETED / FAILED or timeout
     $polled = 0
@@ -104,7 +104,7 @@ foreach ($pair in $pairs) {
         Write-Host "  ENDED with status=$manifestStatus after ${polled}s" -ForegroundColor Red
         $null = $results.Add([PSCustomObject]@{
             ChunkSize = $cs; CommitInterval = $ci; Chunks = $approxChunks
-            WallSec = "—"; Written = "—"; Throughput = "—"; AvgChunkMs = "—"
+            WallSec = "N/A"; Written = "N/A"; Throughput = "N/A"; AvgChunkMs = "N/A"
         })
         continue
     }
@@ -139,7 +139,7 @@ FROM ingestion_chunk
     })
 }
 
-# ── Results table ─────────────────────────────────────────────────────────────
+# Results table
 Write-Host ""
 Write-Host ("====== BENCHMARK RESULTS  ({0} workers) ======" -f $Workers) -ForegroundColor Yellow
 $results | Sort-Object WallSec | Format-Table -AutoSize
