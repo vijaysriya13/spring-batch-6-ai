@@ -27,6 +27,7 @@ services:
       SPRING_DATASOURCE_USERNAME: ingest
       SPRING_DATASOURCE_PASSWORD: ingest
       INGESTION_DATA_DIR: /data
+      INGESTION_ORCHESTRATOR_CHUNK_SIZE: ${CHUNK_SIZE:-5000}
     ports:
       - "8088:8080"   # host 8088 -> container 8080
     volumes:
@@ -46,6 +47,7 @@ services:
       SPRING_DATASOURCE_USERNAME: ingest
       SPRING_DATASOURCE_PASSWORD: ingest
       INGESTION_DATA_DIR: /data
+      INGESTION_WORKER_CHUNK_COMMIT_INTERVAL: ${COMMIT_INTERVAL:-500}
     volumes:
       - ./data:/data:ro
 
