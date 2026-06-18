@@ -29,7 +29,8 @@ ingestion:
     heartbeat-seconds: 10           # heartbeat upsert interval
     lease-seconds: 60               # chunk lease duration
     chunk-commit-interval: 500      # Spring Batch commit interval
-    skip-limit: 1000000             # max skipped rows per chunk before the step fails
+    skip-limit-percent: 20          # fail a chunk if >20% of its rows are invalid (structurally broken file)
+    retry-limit: 3                  # in-step retries for transient DB faults (with exponential backoff)
     max-attempts: 3                 # chunk attempts before terminal FAILED
 
 logging:

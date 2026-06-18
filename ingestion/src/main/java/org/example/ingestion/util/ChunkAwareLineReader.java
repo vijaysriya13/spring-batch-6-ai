@@ -12,12 +12,18 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Reads exactly {@code lineCount} lines from a pre-positioned InputStream.
+ * Reads exactly {@code lineCount} CSV <em>records</em> from a pre-positioned InputStream.
  *
  * <p>The caller is responsible for seeking/ranging the stream to the chunk's {@code startByte}
  * before construction — this reader performs no header skipping or line seeking. Each
- * emitted {@link RawRow} carries its 1-based data line number (relative to file start,
+ * emitted {@link RawRow} carries its 1-based data record number (relative to file start,
  * computed from {@code startLine}) for skip reporting.
+ *
+ * <p><b>RFC-4180 / quote awareness (B1):</b> a record is not the same as a physical line — a
+ * quoted field may contain an embedded newline, so one record can span several physical lines.
+ * {@link #read()} therefore assembles a full record: it keeps appending physical lines (re-adding
+ * the {@code \n} that {@code readLine()} stripped) until the double-quote count is balanced. This
+ * matches the orchestrator's quote-aware chunk boundaries, so a record is never split mid-chunk.
  *
  * <p>A fresh instance is built per chunk; it holds no cross-execution state.
  */
@@ -50,16 +56,48 @@ public class ChunkAwareLineReader implements ItemStreamReader<RawRow> {
             return null;
         }
         try {
-            String line = reader.readLine();
-            if (line == null) {
+            String record = readRecord();
+            if (record == null) {
                 return null;
             }
             remaining--;
             currentLine++;
-            return new RawRow(currentLine, line);
+            return new RawRow(currentLine, record);
         } catch (IOException e) {
-            throw new ItemStreamException("Failed to read chunk line", e);
+            throw new ItemStreamException("Failed to read chunk record", e);
         }
+    }
+
+    /**
+     * Reads one full CSV record, joining continuation physical lines while inside a quoted field.
+     * A record's quotes are balanced when the running count of {@code "} is even; if it is odd we
+     * are mid-quote and the record continues on the next physical line (whose stripped {@code \n}
+     * is re-inserted as a literal embedded newline).
+     */
+    private String readRecord() throws IOException {
+        String first = reader.readLine();
+        if (first == null) {
+            return null;
+        }
+        StringBuilder record = new StringBuilder(first);
+        while (countQuotes(record) % 2 != 0) {
+            String next = reader.readLine();
+            if (next == null) {
+                break; // truncated/malformed final record — emit what we have, validation will judge
+            }
+            record.append('\n').append(next);
+        }
+        return record.toString();
+    }
+
+    private static int countQuotes(CharSequence s) {
+        int count = 0;
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) == '"') {
+                count++;
+            }
+        }
+        return count;
     }
 
     @Override

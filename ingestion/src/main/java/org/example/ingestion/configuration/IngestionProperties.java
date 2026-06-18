@@ -18,8 +18,19 @@ public class IngestionProperties {
     private int leaseSeconds = 60;
     /** Spring Batch commit interval (rows per transaction). */
     private int chunkCommitInterval = 500;
-    /** Max skipped rows per chunk before the step is failed. */
-    private int skipLimit = 1_000_000;
+    /**
+     * Max skipped (invalid) rows per chunk, expressed as a percentage of the chunk's row count,
+     * before the step fails fast (H3). A chunk with more than this fraction of bad rows is
+     * almost certainly a structurally broken file (wrong delimiter / shifted columns) rather
+     * than ordinary noise, so we fail it instead of skip-and-COMPLETE.
+     */
+    private int skipLimitPercent = 20;
+    /**
+     * In-step retries for transient data-access faults (deadlock, brief connection loss) before
+     * the chunk is failed (H2). Distinct from {@link #maxAttempts}, which counts whole-chunk
+     * re-claims. Validation errors are skipped, not retried.
+     */
+    private int retryLimit = 3;
     /** Chunk attempts before it is marked terminally FAILED. */
     private int maxAttempts = 3;
 
@@ -47,8 +58,11 @@ public class IngestionProperties {
     public int getChunkCommitInterval() { return chunkCommitInterval; }
     public void setChunkCommitInterval(int chunkCommitInterval) { this.chunkCommitInterval = chunkCommitInterval; }
 
-    public int getSkipLimit() { return skipLimit; }
-    public void setSkipLimit(int skipLimit) { this.skipLimit = skipLimit; }
+    public int getSkipLimitPercent() { return skipLimitPercent; }
+    public void setSkipLimitPercent(int skipLimitPercent) { this.skipLimitPercent = skipLimitPercent; }
+
+    public int getRetryLimit() { return retryLimit; }
+    public void setRetryLimit(int retryLimit) { this.retryLimit = retryLimit; }
 
     public int getMaxAttempts() { return maxAttempts; }
     public void setMaxAttempts(int maxAttempts) { this.maxAttempts = maxAttempts; }

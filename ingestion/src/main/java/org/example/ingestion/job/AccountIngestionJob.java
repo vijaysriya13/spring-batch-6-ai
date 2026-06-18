@@ -66,7 +66,7 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
 
     @Override
     protected Account mapAndValidate(RawRow row) {
-        String[] t = row.rawLine().split(",", -1);
+        String[] t = org.example.ingestion.util.CsvFields.parse(row.rawLine());
         if (t.length != FIELD_COUNT) {
             throw new RowValidationException("WRONG_COLUMN_COUNT");
         }

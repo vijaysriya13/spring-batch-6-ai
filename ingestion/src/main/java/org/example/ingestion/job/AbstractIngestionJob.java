@@ -16,7 +16,9 @@ import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.batch.infrastructure.item.ItemProcessor;
 import org.springframework.batch.infrastructure.item.database.JdbcBatchItemWriter;
 import org.springframework.batch.infrastructure.item.database.builder.JdbcBatchItemWriterBuilder;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.retry.backoff.ExponentialBackOffPolicy;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import javax.sql.DataSource;
@@ -104,6 +106,19 @@ public abstract class AbstractIngestionJob<T> {
         SkipRowListener skipListener = new SkipRowListener(jdbcTemplate, work.manifestId(), work.chunkId());
         MetricsListener metricsListener = new MetricsListener(work.manifestId(), work.chunkId(), work.chunkIndex());
 
+        // H3: skip budget is a percentage of this chunk's row count, not a fixed huge number.
+        // >this fraction of invalid rows => the file is structurally broken => fail the chunk fast.
+        int skipLimit = Math.max(1,
+                (int) Math.ceil(work.lineCount() * props.getSkipLimitPercent() / 100.0));
+
+        // H2: retry transient DB faults (deadlock, connection blip) in-place with exponential
+        // backoff instead of immediately burning a whole-chunk attempt. Validation failures are
+        // skipped (bad data), not retried; everything else still fails the chunk -> requeue.
+        ExponentialBackOffPolicy backOff = new ExponentialBackOffPolicy();
+        backOff.setInitialInterval(200);     // 200ms
+        backOff.setMultiplier(5.0);          // 200ms -> 1s -> 5s
+        backOff.setMaxInterval(5_000);
+
         FaultTolerantStepBuilder<RawRow, T> stepBuilder = new StepBuilder(jobName() + "-step-" + runKey, jobRepository)
                 .<RawRow, T>chunk(props.getChunkCommitInterval(), transactionManager)
                 .reader(reader)
@@ -111,7 +126,10 @@ public abstract class AbstractIngestionJob<T> {
                 .writer(writer)
                 .faultTolerant()
                 .skip(RowValidationException.class)
-                .skipLimit(props.getSkipLimit());
+                .skipLimit(skipLimit)
+                .retry(TransientDataAccessException.class)
+                .retryLimit(props.getRetryLimit())
+                .backOffPolicy(backOff);
         // Register via typed overloads: the generic listener(Object) does not wire the
         // SkipListener role. SkipRowListener fills both roles (skip callback + beforeStep).
         stepBuilder.listener((SkipListener<RawRow, Object>) skipListener);
