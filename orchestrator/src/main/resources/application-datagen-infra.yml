@@ -1,0 +1,17 @@
+# Shared infrastructure config for ALL data-generation runs. Activated automatically as a
+# profile group member by every concrete datagen profile (datagen, datagen-transactions,
+# datagen-purchases, ...) — see spring.profiles.group in application.yml.
+#
+# Generation needs no database and no web server, so the process runs the generator's
+# ApplicationRunner and then exits cleanly (the orchestrator scheduler is gated off via
+# @Profile("!datagen-infra")).
+spring:
+  main:
+    web-application-type: none
+  flyway:
+    enabled: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration

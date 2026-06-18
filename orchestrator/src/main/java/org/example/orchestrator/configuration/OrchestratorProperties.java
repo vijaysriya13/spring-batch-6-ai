@@ -2,6 +2,9 @@ package org.example.orchestrator.configuration;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Configuration for the orchestrator, bound from {@code ingestion.orchestrator.*}.
  */
@@ -32,6 +35,13 @@ public class OrchestratorProperties {
     private int maxAttempts = 3;
     /** DEAD worker rows older than this (and with no live chunks) are purged. */
     private int heartbeatRetentionHours = 24;
+
+    /**
+     * Per-file-type routing rules. When non-empty, each file found in {@link #dataDir} is
+     * matched against the first entry whose glob matches the filename; unmatched files are
+     * silently ignored. When empty, falls back to the single {@link #fileType}/{@link #fileGlob}.
+     */
+    private List<FileTypeMapping> fileTypes = new ArrayList<>();
 
     /** File source backend: LOCAL (shared volume) or COS (IBM Cloud Object Storage). */
     private String fileSource = "LOCAL";
@@ -75,6 +85,19 @@ public class OrchestratorProperties {
     public int getHeartbeatRetentionHours() { return heartbeatRetentionHours; }
     public void setHeartbeatRetentionHours(int heartbeatRetentionHours) { this.heartbeatRetentionHours = heartbeatRetentionHours; }
 
+    public List<FileTypeMapping> getFileTypes() { return fileTypes; }
+    public void setFileTypes(List<FileTypeMapping> fileTypes) { this.fileTypes = fileTypes; }
+
+    /** Resolve effective chunkSize for a mapping: per-type override if set, else global default. */
+    public int effectiveChunkSize(FileTypeMapping m) {
+        return (m.getChunkSize() != null) ? m.getChunkSize() : chunkSize;
+    }
+
+    /** Resolve effective hasHeader for a mapping: per-type override if set, else global default. */
+    public boolean effectiveHasHeader(FileTypeMapping m) {
+        return (m.getHasHeader() != null) ? m.getHasHeader() : hasHeader;
+    }
+
     public String getFileSource() { return fileSource; }
     public void setFileSource(String fileSource) { this.fileSource = fileSource; }
 
@@ -89,4 +112,31 @@ public class OrchestratorProperties {
 
     public String getCosInstanceId() { return cosInstanceId; }
     public void setCosInstanceId(String cosInstanceId) { this.cosInstanceId = cosInstanceId; }
+
+    /**
+     * Maps a filename glob pattern to a file_type and optional per-type tuning overrides.
+     * Spring Boot binds this from the {@code ingestion.orchestrator.file-types} list in YAML.
+     */
+    public static class FileTypeMapping {
+        /** Glob matched against the filename only (e.g. {@code "transactions*.csv"}). */
+        private String glob;
+        /** The file_type string routed to an ingestion job (e.g. {@code "TRANSACTION"}). */
+        private String type;
+        /** Override chunk-size for this type; null = use the global default. */
+        private Integer chunkSize;
+        /** Override has-header for this type; null = use the global default. */
+        private Boolean hasHeader;
+
+        public String getGlob() { return glob; }
+        public void setGlob(String glob) { this.glob = glob; }
+
+        public String getType() { return type; }
+        public void setType(String type) { this.type = type; }
+
+        public Integer getChunkSize() { return chunkSize; }
+        public void setChunkSize(Integer chunkSize) { this.chunkSize = chunkSize; }
+
+        public Boolean getHasHeader() { return hasHeader; }
+        public void setHasHeader(Boolean hasHeader) { this.hasHeader = hasHeader; }
+    }
 }

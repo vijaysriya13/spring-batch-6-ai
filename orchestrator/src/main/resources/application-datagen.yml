@@ -1,16 +1,6 @@
 # Activated with SPRING_PROFILES_ACTIVE=datagen. Runs AccountCsvGenerator then exits.
-# DB is not required for generation, so skip Flyway/JPA and don't start the web server.
-spring:
-  main:
-    web-application-type: none
-  flyway:
-    enabled: false
-  autoconfigure:
-    exclude:
-      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
-      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
-      - org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration
-
+# Shared infra (web-none, Flyway/JPA off) comes from application-datagen-infra.yml,
+# pulled in via the datagen profile group declared in application.yml.
 ingestion:
   orchestrator:
     datagen:

@@ -43,16 +43,22 @@ public class PartitionService {
         this.lineIndexer = lineIndexer;
     }
 
-    /** Partition by reading the local file at manifest.filePath. */
+    /** Partition using global props defaults (chunkSize + hasHeader). */
     @Transactional
     public void partition(FileManifest manifest) {
+        partition(manifest, props.getChunkSize(), props.isHasHeader());
+    }
+
+    /** Partition a local file with per-type chunkSize and hasHeader (indexes the file from its path). */
+    @Transactional
+    public void partition(FileManifest manifest, int chunkSize, boolean hasHeader) {
         if (manifest.getStatus() != ManifestStatus.DISCOVERED) {
             log.debug("Manifest {} already in status {}; skipping partition",
                     manifest.getId(), manifest.getStatus());
             return;
         }
         try {
-            CsvLineIndexer.Index index = lineIndexer.index(Path.of(manifest.getFilePath()), props.isHasHeader());
+            CsvLineIndexer.Index index = lineIndexer.index(Path.of(manifest.getFilePath()), hasHeader, chunkSize);
             doPartition(manifest, index);
         } catch (Exception e) {
             manifest.setStatus(ManifestStatus.FAILED);
@@ -62,7 +68,10 @@ public class PartitionService {
         }
     }
 
-    /** Partition using a pre-computed index (e.g. from a single-pass COS stream read). */
+    /**
+     * Partition using a pre-computed index (the single-pass path used by both discovery services).
+     * The index already carries its {@code chunkSize}, so no separate parameter is needed.
+     */
     @Transactional
     public void partition(FileManifest manifest, CsvLineIndexer.Index index) {
         if (manifest.getStatus() != ManifestStatus.DISCOVERED) {
@@ -81,24 +90,26 @@ public class PartitionService {
     }
 
     private void doPartition(FileManifest manifest, CsvLineIndexer.Index index) {
-        long dataLines = index.dataLineCount();
-        List<Long> offsets = index.dataLineByteOffsets();
-        int chunkSize = props.getChunkSize();
+        long dataLines = index.recordCount();
+        int chunkSize = index.chunkSize();
+        // One boundary offset per chunk: the byte offset of records 0, chunkSize, 2*chunkSize, ...
+        List<Long> boundaries = index.chunkBoundaryOffsets();
 
         List<IngestionChunk> chunks = new ArrayList<>();
-        int chunkIndex = 0;
-        for (long startIdx = 0; startIdx < dataLines; startIdx += chunkSize, chunkIndex++) {
+        for (int chunkIndex = 0; chunkIndex < boundaries.size(); chunkIndex++) {
+            long startIdx = (long) chunkIndex * chunkSize;                 // 0-based data record index
             long endIdxExclusive = Math.min(startIdx + chunkSize, dataLines);
             int count = (int) (endIdxExclusive - startIdx);
 
             IngestionChunk chunk = new IngestionChunk();
             chunk.setManifestId(manifest.getId());
             chunk.setChunkIndex(chunkIndex);
-            chunk.setStartLine(startIdx + 1);            // 1-based data line
+            chunk.setStartLine(startIdx + 1);            // 1-based data record number
             chunk.setLineCount(count);
-            chunk.setStartByte(offsets.get((int) startIdx));
-            chunk.setEndByte(endIdxExclusive < dataLines
-                    ? offsets.get((int) endIdxExclusive)
+            chunk.setStartByte(boundaries.get(chunkIndex));
+            // endByte is the next chunk's start, or the file end for the last chunk.
+            chunk.setEndByte(chunkIndex + 1 < boundaries.size()
+                    ? boundaries.get(chunkIndex + 1)
                     : index.fileLength());
             chunk.setState(ChunkState.PENDING);
             chunks.add(chunk);

@@ -12,10 +12,11 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Drives the orchestrator's periodic work. Disabled under the {@code datagen} profile.
+ * Drives the orchestrator's periodic work. Disabled under any data-generation run
+ * (the {@code datagen-infra} profile, which every {@code datagen*} profile co-activates).
  */
 @Component
-@Profile("!datagen")
+@Profile("!datagen-infra")
 public class OrchestratorScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(OrchestratorScheduler.class);

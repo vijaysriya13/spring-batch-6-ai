@@ -5,6 +5,7 @@ import com.ibm.cloud.objectstorage.services.s3.model.ListObjectsV2Result;
 import com.ibm.cloud.objectstorage.services.s3.model.S3Object;
 import com.ibm.cloud.objectstorage.services.s3.model.S3ObjectSummary;
 import org.example.orchestrator.configuration.OrchestratorProperties;
+import org.example.orchestrator.configuration.OrchestratorProperties.FileTypeMapping;
 import org.example.orchestrator.domain.FileManifest;
 import org.example.orchestrator.domain.ManifestStatus;
 import org.example.orchestrator.repository.FileManifestRepository;
@@ -26,11 +27,8 @@ import java.util.List;
 
 /**
  * Discovers CSV files in an IBM COS bucket. Checksum and byte-offset index are computed
- * in a single streaming pass (DigestInputStream wrapping the COS object stream) to avoid
- * downloading the object twice.
- *
- * <p>Workers access chunks via Range GET using the object key stored in
- * {@link FileManifest#getFilePath()}.
+ * in a single streaming pass (DigestInputStream wrapping the COS object stream).
+ * Supports the same multi-type glob routing as {@link LocalFileDiscoveryService}.
  */
 @Service
 @ConditionalOnProperty(name = "ingestion.orchestrator.file-source", havingValue = "COS")
@@ -59,15 +57,34 @@ public class CosFileDiscoveryService implements FileDiscoveryService {
     @Override
     public List<FileManifest> scanOnce() {
         List<FileManifest> created = new ArrayList<>();
-        PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + props.getFileGlob());
-
         ListObjectsV2Result listing = cosClient.listObjectsV2(props.getCosBucket());
+
         for (S3ObjectSummary summary : listing.getObjectSummaries()) {
             String key = summary.getKey();
             String fileName = Path.of(key).getFileName().toString();
-            if (!matcher.matches(Path.of(fileName))) {
-                continue;
+
+            String fileType;
+            int chunkSize;
+            boolean hasHeader;
+
+            if (props.getFileTypes().isEmpty()) {
+                // single-type fallback: check glob and use global settings
+                PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + props.getFileGlob());
+                if (!matcher.matches(Path.of(fileName))) continue;
+                fileType  = props.getFileType();
+                chunkSize = props.getChunkSize();
+                hasHeader = props.isHasHeader();
+            } else {
+                FileTypeMapping mapping = resolveMapping(fileName);
+                if (mapping == null) {
+                    log.debug("No registered type matches COS object {}; skipping", key);
+                    continue;
+                }
+                fileType  = mapping.getType();
+                chunkSize = props.effectiveChunkSize(mapping);
+                hasHeader = props.effectiveHasHeader(mapping);
             }
+
             try {
                 // Single pass: SHA-256 + byte-offset index over the COS object stream.
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -75,7 +92,7 @@ public class CosFileDiscoveryService implements FileDiscoveryService {
                 CsvLineIndexer.Index index;
                 try (InputStream raw = obj.getObjectContent();
                      DigestInputStream din = new DigestInputStream(raw, digest)) {
-                    index = lineIndexer.index(din, props.isHasHeader());
+                    index = lineIndexer.index(din, hasHeader, chunkSize);
                 }
                 String checksum = HexFormat.of().formatHex(digest.digest());
 
@@ -86,19 +103,29 @@ public class CosFileDiscoveryService implements FileDiscoveryService {
 
                 FileManifest manifest = new FileManifest();
                 manifest.setFileName(fileName);
-                manifest.setFilePath(key);          // workers use this as the COS object key
-                manifest.setFileType(props.getFileType());
+                manifest.setFilePath(key);
+                manifest.setFileType(fileType);
                 manifest.setChecksum(checksum);
                 manifest.setStatus(ManifestStatus.DISCOVERED);
                 manifest = manifestRepo.save(manifest);
-                log.info("Discovered COS object {} -> manifest {}", key, manifest.getId());
+                log.info("Discovered COS object {} (type={}) -> manifest {}", key, fileType, manifest.getId());
 
-                partitionService.partition(manifest, index);    // pre-computed; no second download
+                partitionService.partition(manifest, index);
                 created.add(manifest);
             } catch (Exception e) {
                 log.error("Failed to process COS object {}: {}", key, e.getMessage(), e);
             }
         }
         return created;
+    }
+
+    private FileTypeMapping resolveMapping(String fileName) {
+        for (FileTypeMapping m : props.getFileTypes()) {
+            PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + m.getGlob());
+            if (matcher.matches(Path.of(fileName))) {
+                return m;
+            }
+        }
+        return null;
     }
 }

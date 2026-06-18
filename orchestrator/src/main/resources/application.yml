@@ -1,6 +1,20 @@
 spring:
   application:
     name: orchestrator
+  task:
+    scheduling:
+      pool:
+        # C2: default is a single shared thread for ALL @Scheduled work. A long index pass over
+        # a huge file would otherwise block the reaper/cleanup ticks (dead-worker recovery stalls).
+        # Give discovery, reaper, and cleanup room to run independently.
+        size: 3
+  profiles:
+    # Every datagen profile co-activates datagen-infra (web-none, no DB) so the generator
+    # runs standalone and exits. Adding a new type = add its generator + one line here.
+    group:
+      datagen: "datagen-infra"
+      datagen-transactions: "datagen-infra"
+      datagen-purchases: "datagen-infra"
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ingestion}
     username: ${SPRING_DATASOURCE_USERNAME:ingest}
@@ -22,10 +36,22 @@ server:
 ingestion:
   orchestrator:
     data-dir: ${INGESTION_DATA_DIR:./data}
-    file-type: ACCOUNT          # files discovered in data-dir are treated as this type
+    # Legacy single-type fallback (used when file-types list is empty)
+    file-type: ACCOUNT
     file-glob: "*.csv"
-    chunk-size: 5000            # data rows per chunk
-    has-header: true
+    chunk-size: 5000            # data rows per chunk (global default)
+    has-header: true            # global default
+    # Per-type routing: each file in data-dir is matched against the first glob that fits.
+    # Unmatched files are silently skipped. Extend the system by adding entries here — no
+    # code changes required anywhere else.
+    file-types:
+      - glob: "accounts*.csv"
+        type: ACCOUNT
+      - glob: "transactions*.csv"
+        type: TRANSACTION
+        chunk-size: 10000       # transactions are wide; larger chunks amortise JDBC overhead
+      - glob: "purchases*.csv"
+        type: PURCHASE
     # scheduling
     discovery-cron: "0 0 * * * *"        # hourly file discovery (the "every hour" requirement)
     reaper-fixed-delay-ms: 15000          # reaper tick
