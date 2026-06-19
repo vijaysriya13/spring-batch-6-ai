@@ -81,11 +81,20 @@ Ingestion (per pod, port 8080 inside the container — use `docker compose exec 
 
 ## Adding a new CSV type
 
-1. Add a POJO (e.g. `Customer`) and a target table migration.
-2. Subclass `AbstractIngestionJob<Customer>` implementing the mapping/validation/insert.
-3. Register it in `IngestionJobRegistry` keyed by the `file_type` value.
+A new type is just new files plus one config entry — no changes to the claiming,
+scheduling, or recovery machinery:
 
-No changes to the claiming, scheduling, or recovery machinery are needed.
+1. **DB migration** — add a Flyway migration for the target table
+   (`orchestrator/src/main/resources/db/migration/Vn__customer_schema.sql`).
+2. **POJO + job** — add the POJO (e.g. `Customer`) and a `@Component` subclass
+   `CustomerIngestionJob extends AbstractIngestionJob<Customer>` whose `fileType()` returns
+   `"CUSTOMER"`. **It registers itself automatically** — `IngestionJobRegistry` injects every
+   `AbstractIngestionJob` bean and maps it by `fileType()`, so you never edit the registry.
+3. **Route the file** — add an entry under `ingestion.orchestrator.file-types` in the
+   orchestrator `application.yml`, e.g. `{ glob: "customers*.csv", type: CUSTOMER }`. The
+   `type` must match the job's `fileType()`. This is what makes the orchestrator stamp the
+   discovered file with `file_type=CUSTOMER`.
+4. *(optional)* add a profile-gated `CustomerCsvGenerator` for synthetic test data.
 
 ## Notes
 
@@ -100,6 +109,18 @@ No changes to the claiming, scheduling, or recovery machinery are needed.
   freely; only the orchestrator is constrained.
 - CSV parsing is RFC-4180 aware (quoted commas, embedded newlines, escaped quotes) in both
   the orchestrator indexer and the worker reader/mapper.
+- **File source is pluggable** via `FILE_SOURCE` = `LOCAL` (shared volume, default), `COS`
+  (IBM Cloud Object Storage), or `AWS` (AWS S3). Set it plus the matching creds in a git-ignored
+  `.env` (copy `.env.example`); Docker Compose reads `.env` automatically, so no image rebuild:
+  ```
+  FILE_SOURCE=AWS
+  AWS_BUCKET=my-bucket
+  AWS_REGION=us-east-1
+  AWS_ACCESS_KEY=...
+  AWS_SECRET_KEY=...
+  ```
+  then `docker compose up -d`. Leave `AWS_ENDPOINT` blank for real AWS; set it for a local S3
+  emulator (LocalStack/MinIO) along with `AWS_PATH_STYLE=true`.
 
 ## Deferred production hardening (not yet implemented)
 
@@ -109,12 +130,12 @@ bounded-memory indexer, dedicated scheduler pool). The items below were consciou
 — revisit before the corresponding scenario becomes real. Full detail with file:line evidence
 lives in the plan file `~/.claude/plans/tech-stack-spring-abstract-karp.md`.
 
-| Item | Gap | Why deferred / trigger to revisit |
-|------|-----|-----------------------------------|
-| **B2** | No file-stability gate — discovery can pick up a file that is still being uploaded (partial read → wrong checksum → reprocessing). | Preferred fix is a producer-written `.ready` marker; held until the upload pipeline's contract is defined. Note: COS multipart uploads are only visible once complete, so the exposure is mainly the local-volume drop. |
-| **H1** | Inserts use `ON CONFLICT (pk) DO NOTHING`, so reprocessing a *corrected* file with the same PKs silently keeps the old values. | Fine for append-only daily loads. Switch to `ON CONFLICT DO UPDATE` only if data corrections become a requirement (a business-semantics decision). |
-| **M1** | A worker paused by a >`heartbeat-timeout` GC pause can have its chunk requeued and processed by another worker (duplicate *work*). | Data stays correct (`ON CONFLICT DO NOTHING`); only wasted reprocessing + an inflated `records_written` metric. Mitigate by sizing `heartbeat-timeout-seconds` above worst-case GC. |
-| **M4** | `created_at` parsed as naive `LocalDateTime` into `TIMESTAMPTZ`; numeric parsing is US-format only (`1,234.56`/`$`/EU decimals are skipped). | Acceptable while inputs are UTC + plain numerics. Define a canonical CSV timestamp/number format and parse explicitly when locales vary. |
-| **M5** | No metrics/health endpoint — observability is INFO log lines only (no Actuator/Micrometer/Prometheus, no structured logs). | Add `spring-boot-starter-actuator` + Micrometer when a monitoring stack is wired up. |
-| **M6** | No retention/purge — `BATCH_JOB_*`, `ingestion_chunk`, `skipped_row`, `file_manifest` grow unbounded. | Add a scheduled purge of terminal Batch metadata and aged audit history before long-term/high-volume operation. |
-| **B3** | COS object listing ignores pagination (`>1000` objects silently dropped) and lists the whole bucket (no prefix). | Only matters once IBM COS is actually adopted; gate behind the MinIO smoke test. The COS path is currently unverified against a live bucket. |
+| Item | Gap | Why deferred / trigger to revisit                                                                                                                                                                                                          |
+|------|-----|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **B2** | No file-stability gate — discovery can pick up a file that is still being uploaded (partial read → wrong checksum → reprocessing). | Preferred fix is a producer-written `.ready` marker; held until the upload pipeline's contract is defined. Note: COS multipart uploads are only visible once complete, so the exposure is mainly the local-volume drop.                    |
+| **H1** | Inserts use `ON CONFLICT (pk) DO NOTHING`, so reprocessing a *corrected* file with the same PKs silently keeps the old values. | Fine for append-only daily loads. Switch to `ON CONFLICT DO UPDATE` only if data corrections become a requirement (a business-semantics decision).  What happens if there are multiple records with same PK -- currently it silently drops |
+| **M1** | A worker paused by a >`heartbeat-timeout` GC pause can have its chunk requeued and processed by another worker (duplicate *work*). | Data stays correct (`ON CONFLICT DO NOTHING`); only wasted reprocessing + an inflated `records_written` metric. Mitigate by sizing `heartbeat-timeout-seconds` above worst-case GC.                                                        |
+| **M4** | `created_at` parsed as naive `LocalDateTime` into `TIMESTAMPTZ`; numeric parsing is US-format only (`1,234.56`/`$`/EU decimals are skipped). | Acceptable while inputs are UTC + plain numerics. Define a canonical CSV timestamp/number format and parse explicitly when locales vary.                                                                                                   |
+| **M5** | No metrics/health endpoint — observability is INFO log lines only (no Actuator/Micrometer/Prometheus, no structured logs). | Add `spring-boot-starter-actuator` + Micrometer when a monitoring stack is wired up.                                                                                                                                                       |
+| **M6** | No retention/purge — `BATCH_JOB_*`, `ingestion_chunk`, `skipped_row`, `file_manifest` grow unbounded. | Add a scheduled purge of terminal Batch metadata and aged audit history before long-term/high-volume operation.                                                                                                                            |
+| **B3** | COS object listing ignores pagination (`>1000` objects silently dropped) and lists the whole bucket (no prefix). | Only matters once IBM COS is actually adopted; gate behind the MinIO smoke test. The COS path is currently unverified against a live bucket.                                                                                               |

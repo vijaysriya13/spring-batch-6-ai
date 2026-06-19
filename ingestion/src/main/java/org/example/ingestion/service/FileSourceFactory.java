@@ -7,7 +7,8 @@ import java.io.InputStream;
  * Abstraction over where chunk data is read from. Implementations are wired by
  * {@code @ConditionalOnProperty(ingestion.worker.file-source)}: LOCAL uses
  * {@link LocalFileSourceFactory} (RandomAccessFile seek); COS uses
- * {@link CosFileSourceFactory} (IBM COS Range GET).
+ * {@link CosFileSourceFactory} (IBM COS Range GET); AWS uses
+ * {@link AwsS3FileSourceFactory} (AWS S3 Range GET).
  */
 public interface FileSourceFactory {
 

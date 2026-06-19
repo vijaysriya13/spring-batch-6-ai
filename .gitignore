@@ -5,3 +5,5 @@ target/
 .vscode/
 data/*.csv
 !data/.gitkeep
+.env
+temp/

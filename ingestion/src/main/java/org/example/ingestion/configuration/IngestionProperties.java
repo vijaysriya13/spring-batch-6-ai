@@ -43,6 +43,16 @@ public class IngestionProperties {
     private String cosApiKey = "";
     private String cosInstanceId = "";
 
+    // --- AWS S3 settings (only used when file-source=AWS) ---
+    private String awsBucket = "";
+    private String awsRegion = "us-east-1";
+    private String awsAccessKey = "";
+    private String awsSecretKey = "";
+    /** Blank = real AWS (endpoint derived from region); set for a local S3 emulator (LocalStack/MinIO). */
+    private String awsEndpoint = "";
+    /** Path-style access; false for real AWS (virtual-hosted), true for most emulators. */
+    private boolean awsPathStyleAccess = false;
+
     public String getWorkerId() { return workerId; }
     public void setWorkerId(String workerId) { this.workerId = workerId; }
 
@@ -81,4 +91,22 @@ public class IngestionProperties {
 
     public String getCosInstanceId() { return cosInstanceId; }
     public void setCosInstanceId(String cosInstanceId) { this.cosInstanceId = cosInstanceId; }
+
+    public String getAwsBucket() { return awsBucket; }
+    public void setAwsBucket(String awsBucket) { this.awsBucket = awsBucket; }
+
+    public String getAwsRegion() { return awsRegion; }
+    public void setAwsRegion(String awsRegion) { this.awsRegion = awsRegion; }
+
+    public String getAwsAccessKey() { return awsAccessKey; }
+    public void setAwsAccessKey(String awsAccessKey) { this.awsAccessKey = awsAccessKey; }
+
+    public String getAwsSecretKey() { return awsSecretKey; }
+    public void setAwsSecretKey(String awsSecretKey) { this.awsSecretKey = awsSecretKey; }
+
+    public String getAwsEndpoint() { return awsEndpoint; }
+    public void setAwsEndpoint(String awsEndpoint) { this.awsEndpoint = awsEndpoint; }
+
+    public boolean isAwsPathStyleAccess() { return awsPathStyleAccess; }
+    public void setAwsPathStyleAccess(boolean awsPathStyleAccess) { this.awsPathStyleAccess = awsPathStyleAccess; }
 }
