@@ -21,6 +21,16 @@ public class OrchestratorProperties {
     private int chunkSize = 5000;
     /** Whether the CSV has a header line (skipped when partitioning/reading). */
     private boolean hasHeader = true;
+    /** Field delimiter for header/data/trailer (single char); stamped onto the manifest. */
+    private String delimiter = ",";
+    /** Whether the CSV has a trailer (control-total footer) record as its last line. */
+    private boolean hasTrailer = false;
+
+    // --- trailer format (shared across types; only the delimiter differs per type) ---
+    /** Field-0 marker a trailer line must start with; blank disables the marker check. */
+    private String trailerMarker = "Trailer";
+    /** 0-based field index within the trailer holding the data-record count (e.g. Trailer|File|N). */
+    private int trailerCountFieldIndex = 2;
 
     /** Cron for periodic file discovery (the hourly schedule). */
     private String discoveryCron = "0 0 * * * *";
@@ -79,6 +89,18 @@ public class OrchestratorProperties {
     public boolean isHasHeader() { return hasHeader; }
     public void setHasHeader(boolean hasHeader) { this.hasHeader = hasHeader; }
 
+    public String getDelimiter() { return delimiter; }
+    public void setDelimiter(String delimiter) { this.delimiter = delimiter; }
+
+    public boolean isHasTrailer() { return hasTrailer; }
+    public void setHasTrailer(boolean hasTrailer) { this.hasTrailer = hasTrailer; }
+
+    public String getTrailerMarker() { return trailerMarker; }
+    public void setTrailerMarker(String trailerMarker) { this.trailerMarker = trailerMarker; }
+
+    public int getTrailerCountFieldIndex() { return trailerCountFieldIndex; }
+    public void setTrailerCountFieldIndex(int trailerCountFieldIndex) { this.trailerCountFieldIndex = trailerCountFieldIndex; }
+
     public String getDiscoveryCron() { return discoveryCron; }
     public void setDiscoveryCron(String discoveryCron) { this.discoveryCron = discoveryCron; }
 
@@ -108,6 +130,38 @@ public class OrchestratorProperties {
     /** Resolve effective hasHeader for a mapping: per-type override if set, else global default. */
     public boolean effectiveHasHeader(FileTypeMapping m) {
         return (m.getHasHeader() != null) ? m.getHasHeader() : hasHeader;
+    }
+
+    /** Resolve effective delimiter for a mapping: per-type override if set, else global default. */
+    public String effectiveDelimiter(FileTypeMapping m) {
+        return (m.getDelimiter() != null && !m.getDelimiter().isEmpty()) ? m.getDelimiter() : delimiter;
+    }
+
+    /** Resolve effective hasTrailer for a mapping: per-type override if set, else global default. */
+    public boolean effectiveHasTrailer(FileTypeMapping m) {
+        return (m.getHasTrailer() != null) ? m.getHasTrailer() : hasTrailer;
+    }
+
+    /** First mapping whose {@code type} equals {@code fileType}, or null (single-type / unknown). */
+    private FileTypeMapping mappingForType(String fileType) {
+        for (FileTypeMapping m : fileTypes) {
+            if (m.getType() != null && m.getType().equals(fileType)) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    /** Effective delimiter for a manifest's file type (used by trailer parsing / manifest stamping). */
+    public String delimiterForType(String fileType) {
+        FileTypeMapping m = mappingForType(fileType);
+        return (m != null) ? effectiveDelimiter(m) : delimiter;
+    }
+
+    /** Effective hasTrailer for a manifest's file type. */
+    public boolean hasTrailerForType(String fileType) {
+        FileTypeMapping m = mappingForType(fileType);
+        return (m != null) ? effectiveHasTrailer(m) : hasTrailer;
     }
 
     public String getFileSource() { return fileSource; }
@@ -159,6 +213,10 @@ public class OrchestratorProperties {
         private Integer chunkSize;
         /** Override has-header for this type; null = use the global default. */
         private Boolean hasHeader;
+        /** Field delimiter for this type (header/data/trailer); null = use the global default. */
+        private String delimiter;
+        /** Override has-trailer for this type; null = use the global default. */
+        private Boolean hasTrailer;
 
         public String getGlob() { return glob; }
         public void setGlob(String glob) { this.glob = glob; }
@@ -171,5 +229,11 @@ public class OrchestratorProperties {
 
         public Boolean getHasHeader() { return hasHeader; }
         public void setHasHeader(Boolean hasHeader) { this.hasHeader = hasHeader; }
+
+        public String getDelimiter() { return delimiter; }
+        public void setDelimiter(String delimiter) { this.delimiter = delimiter; }
+
+        public Boolean getHasTrailer() { return hasTrailer; }
+        public void setHasTrailer(Boolean hasTrailer) { this.hasTrailer = hasTrailer; }
     }
 }

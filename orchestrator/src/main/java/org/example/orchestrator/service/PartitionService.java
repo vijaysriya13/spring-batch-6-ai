@@ -8,6 +8,7 @@ import org.example.orchestrator.domain.ManifestStatus;
 import org.example.orchestrator.repository.FileManifestRepository;
 import org.example.orchestrator.repository.IngestionChunkRepository;
 import org.example.orchestrator.util.CsvLineIndexer;
+import org.example.orchestrator.util.TrailerValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -17,6 +18,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Splits a file into contiguous line-range chunks (PENDING) and flips the manifest to
@@ -32,33 +34,37 @@ public class PartitionService {
     private final FileManifestRepository manifestRepo;
     private final IngestionChunkRepository chunkRepo;
     private final CsvLineIndexer lineIndexer;
+    private final TrailerValidator trailerValidator;
 
     public PartitionService(OrchestratorProperties props,
                             FileManifestRepository manifestRepo,
                             IngestionChunkRepository chunkRepo,
-                            CsvLineIndexer lineIndexer) {
+                            CsvLineIndexer lineIndexer,
+                            TrailerValidator trailerValidator) {
         this.props = props;
         this.manifestRepo = manifestRepo;
         this.chunkRepo = chunkRepo;
         this.lineIndexer = lineIndexer;
+        this.trailerValidator = trailerValidator;
     }
 
-    /** Partition using global props defaults (chunkSize + hasHeader). */
+    /** Partition using global props defaults (chunkSize + hasHeader + hasTrailer). */
     @Transactional
     public void partition(FileManifest manifest) {
-        partition(manifest, props.getChunkSize(), props.isHasHeader());
+        partition(manifest, props.getChunkSize(), props.isHasHeader(), props.isHasTrailer());
     }
 
-    /** Partition a local file with per-type chunkSize and hasHeader (indexes the file from its path). */
+    /** Partition a local file with per-type chunkSize/hasHeader/hasTrailer (indexes from its path). */
     @Transactional
-    public void partition(FileManifest manifest, int chunkSize, boolean hasHeader) {
+    public void partition(FileManifest manifest, int chunkSize, boolean hasHeader, boolean hasTrailer) {
         if (manifest.getStatus() != ManifestStatus.DISCOVERED) {
             log.debug("Manifest {} already in status {}; skipping partition",
                     manifest.getId(), manifest.getStatus());
             return;
         }
         try {
-            CsvLineIndexer.Index index = lineIndexer.index(Path.of(manifest.getFilePath()), hasHeader, chunkSize);
+            CsvLineIndexer.Index index =
+                    lineIndexer.index(Path.of(manifest.getFilePath()), hasHeader, hasTrailer, chunkSize);
             doPartition(manifest, index);
         } catch (Exception e) {
             manifest.setStatus(ManifestStatus.FAILED);
@@ -91,6 +97,24 @@ public class PartitionService {
 
     private void doPartition(FileManifest manifest, CsvLineIndexer.Index index) {
         long dataLines = index.recordCount();
+
+        // Control-total check: if this file type carries a trailer, its declared record count must
+        // match the indexed data-record count, else the file is incomplete/corrupt — fail it and
+        // dispatch no work.
+        if (props.hasTrailerForType(manifest.getFileType())) {
+            Optional<String> error = trailerValidator.validate(
+                    index.trailerLine(), manifest.getDelimiter(), dataLines);
+            if (error.isPresent()) {
+                manifest.setStatus(ManifestStatus.FAILED);
+                manifest.setErrorMessage(error.get());
+                manifest.setCompletedAt(Instant.now());
+                manifestRepo.save(manifest);
+                log.error("Manifest {} ({}) rejected: {}",
+                        manifest.getId(), manifest.getFileName(), error.get());
+                return;
+            }
+        }
+
         int chunkSize = index.chunkSize();
         // One boundary offset per chunk: the byte offset of records 0, chunkSize, 2*chunkSize, ...
         List<Long> boundaries = index.chunkBoundaryOffsets();

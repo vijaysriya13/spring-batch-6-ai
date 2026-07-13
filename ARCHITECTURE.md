@@ -1,303 +1,119 @@
 # Distributed CSV Ingestion — Architecture
 
-## 1. System Context (C4 Level 1)
+```
+┌─────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                         │
+│   CSV Volume ──► ORCHESTRATOR ──► Oracle     ──◄── INGESTION WORKER (×3)                │
+│   (NFS/COS)      (singleton)       (state       (stateless, compete via                 │
+│                                    + claims)     SKIP LOCKED)                           │
+│                                                                                         │
+└─────────────────────────────────────────────────────────────────────────────────────────┘
+```
 
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                        DISTRIBUTED CSV INGESTION SYSTEM                     │
-│                                                                             │
-│  ┌──────────┐   ┌──────────────────┐   ┌────────────────────────────────┐  │
-│  │  CSV     │──▶│  Orchestrator    │──▶│  PostgreSQL                    │  │
-│  │  Volume  │   │  (singleton)     │   │  • file_manifest               │  │
-│  └──────────┘   │                  │   │  • ingestion_chunk             │  │
-│                 │  Discovers CSV   │   │  • worker_heartbeat            │  │
-│                 │  Partitions into │   │  • skipped_row                 │  │
-│                 │  chunks          │   │  • account (target)            │  │
-│                 │  Reaps dead      │   │  • BATCH_* (Spring Batch)      │  │
-│                 │  workers         │   └──────────┬─────────────────────┘  │
-│                 └──────────────────┘              │                        │
-│                                                   │ claim via              │
-│                                                   │ SKIP LOCKED            │
-│                          ┌────────────────────────┼────────────────────┐   │
-│                          │                        │                    │   │
-│                   ┌──────▼──────┐          ┌──────▼──────┐    ┌──────▼──────┐
-│                   │  Worker 1   │          │  Worker 2   │    │  Worker 3   │
-│                   │  (stateless)│          │  (stateless)│    │  (stateless)│
-│                   └─────────────┘          └─────────────┘    └─────────────┘
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
+## Core Components
 
-## 2. Container Diagram (C4 Level 2)
+```
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│ ORCHESTRATOR (port 8088)                       INGESTION WORKER (port 8080, ×3)      │
+│                                                 (docker compose --scale ingestion=3) │
+│  FileDiscoveryService                              IngestionScheduler                 │
+│    └─ Scans /data/*.csv or COS bucket               └─ Polls PENDING chunks (15s)    │
+│    └─ SHA-256 dedup → file_manifest                                                   │
+│                                                  ChunkClaimService                   │
+│  PartitionService + CsvLineIndexer                 └─ SELECT ... SKIP LOCKED          │
+│    └─ Line-by-line byte-offset index             └─ claim() → IN_PROGRESS            │
+│    └─ Split into N-row chunks (default 5000)                                         │
+│    └─ INSERT ingestion_chunk (PENDING)           HeartbeatService                    │
+│                                                     └─ UPSERT every 10s              │
+│  ReaperService (every 15s)                         └─ Worker ALIVE/DEAD tracking     │
+│    └─ Stale heartbeat → DEAD                                                         │
+│    └─ Requeue IN_PROGRESS chunks                 LeaseRenewer                        │
+│    └─ Orphaned lease → reclaim                     └─ Extend lease ~20s / 60s dur    │
+│    └─ Manifest COMPLETED/FAILED rollup                                               │
+│                                                  IngestionRunner                     │
+│  Databases:                                         └─ drain() loop:                  │
+│    └─ file_manifest                                     claim chunk → Spring Batch   │
+│    └─ ingestion_chunk                                   buildJob() → read/process →  │
+│    └─ worker_heartbeat                                  record outcome (COMPLETE/    │
+│    └─ skipped_row                                      retry/FINAL fail)             │
+│    └─ account (target)                                                               │
+│    └─ BATCH_* (Spring Batch meta)                  ControlState                      │
+│                                                       └─ Atomic: RUNNING/STOPPED/    │
+│  ┌──────────────────────────────┐                       DRAINING                     │
+│  │  Controllers                 │                                                     │
+│  │  POST /scan   GET /manifests │                  ┌──────────────────────────────┐  │
+│  │  GET /workers               │                  │  Controllers (per pod)        │  │
+│  └──────────────────────────────┘                  │  POST /start  /stop          │  │
+│                                                    │  POST /resume  GET /status   │  │
+│                                                    └──────────────────────────────┘  │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+```
 
+## Per-Chunk Spring Batch Job
+
+```
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│ ORCHESTRATOR (Spring Boot 4, port 8080)                                           │
-│                                                                                   │
-│  ┌─────────────────────┐  ┌─────────────────────────┐  ┌──────────────────────┐  │
-│  │ OrchestratorController│  │ OrchestratorScheduler   │  │ FileDiscoveryService │  │
-│  │  POST /scan          │  │  @Scheduled discovery   │  │  Scans /data/*.csv   │  │
-│  │  GET /manifests/{id} │  │  @Scheduled reaper      │  │  SHA-256 dedup       │  │
-│  │  GET /workers        │  │  @Scheduled cleanup     │  │  Registers manifest  │─┼──┐
-│  └─────────────────────┘  └─────────────────────────┘  └──────────────────────┘  │  │
-│                                                           │                      │  │
-│                                                           ▼                      │  │
-│  ┌─────────────────────┐  ┌─────────────────────────┐  ┌──────────────────────┐  │  │
-│  │ ReaperService       │  │ HeartbeatCleanupService │  │ PartitionService     │  │  │
-│  │  Two-tier recovery  │  │  Purge DEAD >24h        │  │  CsvLineIndexer      │  │  │
-│  │  Pod-level + chunk  │  │  with no active chunks  │  │  Chunk rows          │──┼──┤
-│  │  Rollup manifest    │  │                         │  │  (PENDING)           │  │  │
-│  └─────────────────────┘  └─────────────────────────┘  └──────────────────────┘  │  │
-│                                                                                   │  │
-│  ┌──────────────────────────────────────────────────────────────────────────────┐ │  │
-│  │ Repositories (Spring Data JPA)                                              │ │  │
-│  │  FileManifestRepository  │  IngestionChunkRepository  │  WorkerHeartbeatRepo │ │  │
-│  └──────────────────────────────────────────────────────────────────────────────┘ │  │
-└───────────────────────────────────────────────────────────────────────────────────┘  │
-                                                                                       │
-┌───────────────────────────────────────────────────────────────────────────────────┐  │
-│ INGESTION WORKER (Spring Boot 4, port 8080, ×3 replicas)                          │  │
-│                                                                                   │  │
-│  ┌────────────────────┐  ┌──────────────────────┐  ┌──────────────────────────┐  │  │
-│  │ IngestionController│  │ IngestionScheduler   │  │ IngestionRunner          │  │  │
-│  │  POST /start       │  │  poll fixedDelay 15s │──│  drain() loop            │  │  │
-│  │  POST /stop        │  │  looks for PENDING   │  │  claim → build job → run │  │  │
-│  │  POST /resume      │  │  chunks              │  │  → record outcome        │  │  │
-│  │  GET /status       │  └──────────────────────┘  └──────────────────────────┘  │  │
-│  └────────────────────┘                                 │                        │  │
-│                                                          │                        │  │
-│                    ┌─────────────────────────────────────┼──────────────────┐     │  │
-│                    │          Spring Batch (per chunk)   │                  │     │  │
-│                    │                                     ▼                  │     │  │
-│                    │  ┌──────────────────────────────────────────────────┐  │     │  │
-│                    │  │ AbstractIngestionJob<T>.buildJob()              │  │     │  │
-│                    │  │  ┌──────────────────┐  ┌───────────────────┐   │  │     │  │
-│                    │  │  │ ChunkAwareLineRdr │─▶│ ItemProcessor     │───┼──┼─────┼──┤
-│                    │  │  │ (skip to chunk)   │  │ (mapAndValidate)  │   │  │     │  │
-│                    │  │  └──────────────────┘  └───────────────────┘   │  │     │  │
-│                    │  │                             │                  │  │     │  │
-│                    │  │                             ▼                  │  │     │  │
-│                    │  │  ┌──────────────────────────────────────────┐  │  │     │  │
-│                    │  │  │ JdbcBatchItemWriter                      │──┼──┼─────┼──┤
-│                    │  │  │ INSERT INTO account ON CONFLICT DO NOTHNG│  │  │     │  │
-│                    │  │  └──────────────────────────────────────────┘  │  │     │  │
-│                    │  └──────────────────────────────────────────────────┘  │     │  │
-│                    │                                                         │     │  │
-│                    │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  │     │  │
-│                    │  │SkipRowListener│  │MetricsListener│  │ BatchConfig  │  │     │  │
-│                    │  │ (bad rows→DB)│  │ (throughput)  │  │ (JDBC repo)  │  │     │  │
-│                    │  └──────────────┘  └──────────────┘  └──────────────┘  │     │  │
-│                    └─────────────────────────────────────────────────────────┘     │  │
-│                                                                                   │  │
-│  ┌────────────────────┐  ┌──────────────────────┐  ┌──────────────────────────┐  │  │
-│  │ ChunkClaimService  │  │ HeartbeatService     │  │ LeaseRenewer             │  │  │
-│  │  SKIP LOCKED claim │  │  Upsert every 10s    │  │  Extend lease ~1/3 dur   │  │  │
-│  │  Mark COMPLETED    │  │  registerOnStartup() │  │  Every ~20s              │  │  │
-│  │  Requeue / Fail    │  └──────────────────────┘  └──────────────────────────┘  │  │
-│  └────────────────────┘                                                           │  │
-│                                                                                   │  │
-│  ┌─────────────────────────┐  ┌─────────────────────┐  ┌──────────────────────┐  │  │
-│  │ ControlState            │  │ WorkerIdentity      │  │ IngestionProperties  │  │  │
-│  │  Atomic state per pod   │  │  WORKER_ID / hostname│  │  @ConfigurationProps │  │  │
-│  │  stop/drain/current     │  └─────────────────────┘  └──────────────────────┘  │  │
-│  └─────────────────────────┘                                                      │  │
-└───────────────────────────────────────────────────────────────────────────────────┘  │
-                                                                                       │
-                                         ┌────────────────────────────────────────────┘
-                                         ▼
-                          ┌─────────────────────────────┐
-                          │  PostgreSQL 16              │
-                          │                             │
-                          │  Core tables:               │
-                          │  ┌──────────────────────┐   │
-                          │  │ file_manifest        │   │
-                          │  │ id, filename, sha256,│   │
-                          │  │ file_size, status,   │   │
-                          │  │ total_chunks, ...    │   │
-                          │  └──────────────────────┘   │
-                          │  ┌──────────────────────┐   │
-                          │  │ ingestion_chunk      │   │
-                          │  │ id, manifest_id,     │   │
-                          │  │ chunk_index, state   │   │
-                          │  │ start_line, end_line,│   │
-                          │  │ claimed_by,          │   │
-                          │  │ lease_expires_at,    │   │
-                          │  │ attempts, ...        │   │
-                          │  └──────────────────────┘   │
-                          │  ┌──────────────────────┐   │
-                          │  │ worker_heartbeat     │   │
-                          │  │ worker_id, status,   │   │
-                          │  │ last_heartbeat, ...  │   │
-                          │  └──────────────────────┘   │
-                          │  ┌──────────────────────┐   │
-                          │  │ skipped_row          │   │
-                          │  │ chunk_id, line_number│   │
-                          │  │ raw_text, reason     │   │
-                          │  └──────────────────────┘   │
-                          │  ┌──────────────────────┐   │
-                          │  │ account              │   │
-                          │  │ account_id, ...      │   │
-                          │  │ (36 fields)          │   │
-                          │  └──────────────────────┘   │
-                          │  ┌──────────────────────┐   │
-                          │  │ BATCH_* (Spring Btch)│   │
-                          │  │ job_instance,        │   │
-                          │  │ job_execution,       │   │
-                          │  │ step_execution, ...  │   │
-                          │  └──────────────────────┘   │
-                          └─────────────────────────────┘
+│  AbstractIngestionJob<T>.buildJob()                                               │
+│                                                                                    │
+│  ChunkAwareLineReader ──► (ItemProcessor) ──► JdbcBatchItemWriter                 │
+│  (skip to byte offset,   │  mapAndValidate()    INSERT INTO account               │
+│   read chunk rows)       │  parse 36 fields      MERGE (insert if absent)         │
+│                           │  or throw                                             │
+│                           ▼                      SkipRowListener                  │
+│                          RowValidationException ──► INSERT INTO skipped_row       │
+│                                                                                    │
+│  MetricsListener: log throughput (rows/sec)                                       │
+└───────────────────────────────────────────────────────────────────────────────────┘
+```
 
-## 3. State Machines
+## State Machines
 
-### File Manifest Lifecycle
+```
+File Manifest:   DISCOVERED ──► PARTITIONED ──► PROCESSING ──► COMPLETED
+                                                              └──► FAILED
 
-  DISCOVERED ──► PARTITIONED ──► PROCESSING ──► COMPLETED
-                     │                              │
-                     │                              ├──► FAILED (all chunks failed)
-                     │                              │
-                     ▼                              ▼
-               (partition creates           (reaper rollup
-                PENDING chunks)              when all terminal)
+Ingestion Chunk: PENDING ──► IN_PROGRESS ──► COMPLETED
+                     │            │
+                     │            ├──► PENDING (requeued, attempts < max)
+                     │            ├──► FAILED (attempts >= max)
+                     │            └──► PENDING (reaper: stale heartbeat/expired lease)
+                     └──► FAILED (no retries)
 
-### Ingestion Chunk Lifecycle
+Worker Heartbeat:  ALIVE ──► DEAD (reaper, heartbeat stale > timeout)
+                     └──► (purged after 24h)
+```
 
-  PENDING ──► IN_PROGRESS ──► COMPLETED
-     │              │
-     │              ├──► PENDING (requeued, attempts < max)
-     │              │
-     │              ├──► FAILED (attempts >= max)
-     │              │
-     │              └──► PENDING (orphaned, reaper detects
-     │                           stale heartbeat / expired lease)
-     │
-     └──► FAILED (no more retries)
+## End-to-End Flow
 
-### Worker Heartbeat Lifecycle
+```
+1. Orchestrator scans CSV volume → SHA-256 dedup → file_manifest (DISCOVERED)
+2. CsvLineIndexer scans line byte offsets → split into chunks → INSERT chunks (PENDING)
+3. Workers poll → SELECT PENDING chunk with SKIP LOCKED → claim → IN_PROGRESS
+4. Per chunk: build Spring Batch job → read → parse → validate → INSERT into account
+5. On success → chunk COMPLETED; on failure → retry or FAILED (if max attempts)
+6. Reaper (every 15s) recovers: stale heartbeat → DEAD + requeue orphaned chunks
+7. When all chunks terminal → manifest COMPLETED or FAILED
+```
 
-  ALIVE ──► DEAD (reaper, heartbeat stale > timeout)
-     │
-     └──► (purged after 24h if no active chunks)
+## Key Design Decisions
 
-## 4. Key Data Flow (End-to-End)
+| Decision | Rationale |
+|----------|-----------|
+| **SKIP LOCKED** for chunk claiming | No distributed lock service; Oracle-native (locking SELECT + UPDATE in one txn), safe under concurrent workers |
+| **Spring Batch per chunk** | Built-in retry/skip/transaction semantics + restartability |
+| **Byte-offset chunking** | Workers read only their byte range; no shared file pointer |
+| **Heartbeat + lease** | Two-tier crash detection: pod-level (heartbeat) + chunk-level (lease expiry) |
+| **Stateless workers** | No worker coordination; scale up/down freely |
+| **Orchestrator singleton** | Schema owner + reaper; not leader-elected, so constraint to 1 replica |
+| **Pluggable file source** | `file-source` = LOCAL \| COS \| AWS selects the read backend via `@ConditionalOnProperty` (shared volume, IBM COS, or AWS S3); core logic is source-agnostic |
 
-  CSV on volume
-       │
-       ▼
-  ┌────────────────────────────────────────────────────────────────┐
-  │ 1. Orchestrator: FileDiscoveryService                          │
-  │    • Scan /data/*.csv                                         │
-  │    • SHA-256 hash → compare with known manifests              │
-  │    • INSERT file_manifest (DISCOVERED)                        │
-  │    • Call PartitionService                                    │
-  └────────────────────────────────────────────────────────────────┘
-       │
-       ▼
-  ┌────────────────────────────────────────────────────────────────┐
-  │ 2. Orchestrator: PartitionService + CsvLineIndexer             │
-  │    • Scan CSV for line byte offsets                            │
-  │    • Divide into chunks of N rows (default 5000)              │
-  │    • INSERT ingestion_chunk (PENDING) per chunk               │
-  │    • UPDATE file_manifest → PROCESSING                        │
-  └────────────────────────────────────────────────────────────────┘
-       │
-       ▼
-  ┌────────────────────────────────────────────────────────────────┐
-  │ 3. Worker: IngestionScheduler (polls every 15s)                │
-  │    • SELECT EXISTS(PENDING chunks)                             │
-  │    • Start IngestionRunner.drain()                             │
-  └────────────────────────────────────────────────────────────────┘
-       │
-       ▼
-  ┌────────────────────────────────────────────────────────────────┐
-  │ 4. Worker: IngestionRunner.drain() loop                        │
-  │    ┌──────────────────────────────────────────────────────┐   │
-  │    │ 4a. ChunkClaimService.claim()                        │   │
-  │    │    • UPDATE ingestion_chunk SET state='IN_PROGRESS'  │   │
-  │    │      WHERE id = (SELECT id FROM ingestion_chunk      │   │
-  │    │      WHERE state='PENDING' AND manifest in PROCESSING│   │
-  │    │      ORDER BY ... FOR UPDATE SKIP LOCKED LIMIT 1)    │   │
-  │    │      RETURNING *                                     │   │
-  │    │    • Set claimed_by = worker_id, lease_expires_at    │   │
-  │    └──────────────────────────────────────────────────────┘   │
-  │    │                                                          │
-  │    └──────────────────────────────────────────────────────┐   │
-  │    │ 4b. Clear prior skipped rows for this chunk           │   │
-  │    └──────────────────────────────────────────────────────┘   │
-  │    │                                                          │
-  │    └──────────────────────────────────────────────────────┐   │
-  │    │ 4c. Build & run Spring Batch Job                      │   │
-  │    │    Reader:  ChunkAwareLineReader                      │   │
-  │    │             (skip header + preceding chunks)          │   │
-  │    │    Processor: AccountIngestionJob.mapAndValidate()    │   │
-  │    │              (parse 36 fields, validate,              │   │
-  │    │               throw RowValidationException on bad)    │   │
-  │    │    Writer:   JdbcBatchItemWriter                      │   │
-  │    │              INSERT INTO account (...) VALUES (...)   │   │
-  │    │              ON CONFLICT (account_id) DO NOTHING      │   │
-  │    │    Skip:     SkipRowListener → INSERT skipped_row    │   │
-  │    │    Metrics:  MetricsListener → log throughput        │   │
-  │    └──────────────────────────────────────────────────────┘   │
-  │    │                                                          │
-  │    └──────────────────────────────────────────────────────┐   │
-  │    │ 4d. Record outcome                                    │   │
-  │    │    COMPLETED → UPDATE chunk state='COMPLETED'         │   │
-  │    │    STOPPED   → UPDATE chunk state='PENDING' (retry)   │   │
-  │    │    FAILED    → attempts++                             │   │
-  │    │               < maxAttempts → PENDING (retry)        │   │
-  │    │               >= maxAttempts → FAILED (terminal)     │   │
-  │    └──────────────────────────────────────────────────────┘   │
-  └────────────────────────────────────────────────────────────────┘
-       │
-       ▼ (concurrent with step 4)
-  ┌────────────────────────────────────────────────────────────────┐
-  │ 5. Worker: HeartbeatService (every 10s)                        │
-  │    • UPSERT worker_heartbeat SET last_heartbeat = NOW()       │
-  └────────────────────────────────────────────────────────────────┘
-       │
-       ▼ (concurrent with step 4)
-  ┌────────────────────────────────────────────────────────────────┐
-  │ 6. Worker: LeaseRenewer (every ~20s)                          │
-  │    • UPDATE ingestion_chunk SET lease_expires_at = NOW()+dur  │
-  │      WHERE claimed_by = worker_id AND state = 'IN_PROGRESS'   │
-  └────────────────────────────────────────────────────────────────┘
-       │
-       ▼ (concurrent with step 4)
-  ┌────────────────────────────────────────────────────────────────┐
-  │ 7. Orchestrator: ReaperService (every 15s)                     │
-  │    • Pod-level:                                                │
-  │      - Find workers WHERE last_heartbeat < NOW() - timeout     │
-  │      - Mark workers DEAD                                       │
-  │      - Bulk requeue IN_PROGRESS chunks (attempts < max)        │
-  │      - Bulk fail IN_PROGRESS chunks (attempts >= max)          │
-  │    • Chunk-level (safety net):                                 │
-  │      - Find chunks WHERE state='IN_PROGRESS'                   │
-  │        AND lease_expires_at < NOW()                            │
-  │        AND claimed_by NOT IN (ALIVE workers)                   │
-  │      - Requeue or fail based on attempts                       │
-  │    • Manifest rollup:                                          │
-  │      - If all chunks COMPLETED → manifest COMPLETED            │
-  │      - If any chunk FAILED and no retries left → FAILED        │
-  └────────────────────────────────────────────────────────────────┘
+## Adding a New CSV Type
 
-## 5. Component Dependency (package-level)
+1. Add POJO + Flyway migration for target table
+2. Subclass `AbstractIngestionJob<T>` as a `@Component` — implement mapping, validation,
+   insert SQL; `fileType()` returns the type string. **Auto-registers**: `IngestionJobRegistry`
+   injects all `AbstractIngestionJob` beans and maps them by `fileType()` — no manual registration.
+3. Add a `file-types` entry in the orchestrator config (`glob` → `type`) so discovered files are
+   stamped with that `file_type`; the `type` must equal the job's `fileType()`.
 
-  ORCHESTRATOR              INGESTION
-  ┌─────────────┐           ┌─────────────┐
-  │ controller  │           │ controller  │
-  └──────┬──────┘           └──────┬──────┘
-         │                         │
-  ┌──────▼──────┐           ┌──────▼──────┐
-  │  service    │           │  service    │
-  └──────┬──────┘           └──────┬──────┘
-         │                         │
-  ┌──────▼──────┐           ┌──────▼──────┐
-  │ repository  │           │    job      │
-  └──────┬──────┘           └──────┬──────┘
-         │                         │
-  ┌──────▼──────┐           ┌──────▼──────┐
-  │   domain    │           │  scheduler  │
-  │  (JPA ent.) │           └──────┬──────┘
-  └─────────────┘                  │
-                            ┌──────▼──────┐
-                            │    util     │
-                            └─────────────┘
-         ▲                              ▲
-         │         PostgreSQL           │
-         └──────────────────────────────┘
+No changes to claiming, scheduling, or recovery machinery.

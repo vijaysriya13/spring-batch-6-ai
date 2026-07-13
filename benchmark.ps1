@@ -1,7 +1,7 @@
 # benchmark.ps1 - measure ingestion throughput across chunk-size x commit-interval pairs
 #
 # Prerequisites
-#   - docker compose is running with postgres healthy
+#   - docker compose is running with the oracle service healthy
 #   - data/accounts.csv exists (run datagen first if not)
 #   - orchestrator and ingestion images are built
 #
@@ -11,6 +11,10 @@ param([int]$Workers = 3)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Continue"
+
+$OracleConn = "ingest/ingest@//localhost:1521/FREEPDB1"
+# Formatting so a query prints just its value(s) on one line (no banner/headers/feedback).
+$SqlSet = "SET HEADING OFF FEEDBACK OFF PAGESIZE 0 VERIFY OFF ECHO OFF TRIMSPOOL ON LINESIZE 32767"
 
 $pairs = @(
     [PSCustomObject]@{ ChunkSize =  5000; CommitInterval =  500 }
@@ -24,14 +28,16 @@ $pairs = @(
     [PSCustomObject]@{ ChunkSize = 50000; CommitInterval = 2000 }
 )
 
-function Invoke-Psql([string]$sql) {
-    # Fire-and-forget: run SQL, discard output, propagate errors via exit code
-    docker compose exec -T postgres psql -U ingest -d ingestion -c $sql | Out-Null
+function Invoke-Sql([string]$sql) {
+    # Fire-and-forget: run one statement, discard output.
+    $script = "$SqlSet`n$sql;`nEXIT;`n"
+    $script | docker compose exec -T oracle sqlplus -s $OracleConn | Out-Null
 }
 
-function Query-Psql([string]$sql) {
-    # Returns trimmed scalar / tab-separated row from an unaligned query
-    $out = docker compose exec -T postgres psql -U ingest -d ingestion -t -A -F "|" -c $sql
+function Query-Sql([string]$sql) {
+    # Returns the trimmed single-line result of a scalar / pipe-concatenated query.
+    $script = "$SqlSet`n$sql;`nEXIT;`n"
+    $out = $script | docker compose exec -T oracle sqlplus -s $OracleConn
     return ($out -join "`n").Trim()
 }
 
@@ -40,11 +46,17 @@ function Reset-DbState {
     # Delete the manifest entirely so the orchestrator re-inserts it on startup and calls
     # partition() fresh. A status-only reset is not enough: FileDiscoveryService skips any
     # file whose (name, checksum) already exists in the table regardless of status.
-    Invoke-Psql "DELETE FROM skipped_row WHERE manifest_id IN (SELECT id FROM file_manifest WHERE file_name = 'accounts.csv')"
-    Invoke-Psql "DELETE FROM ingestion_chunk WHERE manifest_id IN (SELECT id FROM file_manifest WHERE file_name = 'accounts.csv')"
-    Invoke-Psql "DELETE FROM file_manifest WHERE file_name = 'accounts.csv'"
-    Invoke-Psql "TRUNCATE account"
-    Invoke-Psql "TRUNCATE BATCH_JOB_INSTANCE CASCADE"
+    Invoke-Sql "DELETE FROM skipped_row WHERE manifest_id IN (SELECT id FROM file_manifest WHERE file_name = 'accounts.csv')"
+    Invoke-Sql "DELETE FROM ingestion_chunk WHERE manifest_id IN (SELECT id FROM file_manifest WHERE file_name = 'accounts.csv')"
+    Invoke-Sql "DELETE FROM file_manifest WHERE file_name = 'accounts.csv'"
+    Invoke-Sql "TRUNCATE TABLE account"
+    # Oracle has no TRUNCATE ... CASCADE; clear the Spring Batch metadata child->parent.
+    Invoke-Sql "DELETE FROM BATCH_STEP_EXECUTION_CONTEXT"
+    Invoke-Sql "DELETE FROM BATCH_STEP_EXECUTION"
+    Invoke-Sql "DELETE FROM BATCH_JOB_EXECUTION_CONTEXT"
+    Invoke-Sql "DELETE FROM BATCH_JOB_EXECUTION_PARAMS"
+    Invoke-Sql "DELETE FROM BATCH_JOB_EXECUTION"
+    Invoke-Sql "DELETE FROM BATCH_JOB_INSTANCE"
     Write-Host " done"
 }
 
@@ -53,7 +65,7 @@ function Wait-ForManifestStatus([string]$target, [int]$timeoutSec) {
     while ($waited -lt $timeoutSec) {
         Start-Sleep -Seconds 2
         $waited += 2
-        $status = Query-Psql "SELECT status FROM file_manifest LIMIT 1"
+        $status = Query-Sql "SELECT status FROM file_manifest FETCH FIRST 1 ROW ONLY"
         if ($status -eq $target) { return $waited }
     }
     return -1
@@ -79,7 +91,7 @@ foreach ($pair in $pairs) {
 
     $waited = Wait-ForManifestStatus "PROCESSING" 90
     if ($waited -lt 0) {
-        $got = Query-Psql "SELECT status FROM file_manifest LIMIT 1"
+        $got = Query-Sql "SELECT status FROM file_manifest FETCH FIRST 1 ROW ONLY"
         Write-Host " TIMEOUT (manifest is '$got')" -ForegroundColor Red
         continue
     }
@@ -95,9 +107,9 @@ foreach ($pair in $pairs) {
     while ($polled -lt 300) {
         Start-Sleep -Seconds 4
         $polled += 4
-        $manifestStatus = Query-Psql "SELECT status FROM file_manifest LIMIT 1"
-        $done  = Query-Psql "SELECT count(*) FROM ingestion_chunk WHERE state IN ('COMPLETED','FAILED')"
-        $total = Query-Psql "SELECT count(*) FROM ingestion_chunk"
+        $manifestStatus = Query-Sql "SELECT status FROM file_manifest FETCH FIRST 1 ROW ONLY"
+        $done  = Query-Sql "SELECT count(*) FROM ingestion_chunk WHERE state IN ('COMPLETED','FAILED')"
+        $total = Query-Sql "SELECT count(*) FROM ingestion_chunk"
         Write-Host ("    [{0,3}s] {1,-12} chunks {2}/{3}" -f $polled, $manifestStatus, $done, $total)
         if ($manifestStatus -in @("COMPLETED", "FAILED")) { break }
     }
@@ -111,15 +123,19 @@ foreach ($pair in $pairs) {
         continue
     }
 
-    # Collect DB-side wall-clock and per-chunk timing
+    # Collect DB-side wall-clock and per-chunk timing. Oracle timestamp subtraction yields an
+    # INTERVAL DAY TO SECOND, so seconds are derived via EXTRACT. Emit one pipe-delimited line.
+    $secsFromInterval = "extract(day from {0})*86400 + extract(hour from {0})*3600 + extract(minute from {0})*60 + extract(second from {0})"
+    $wallExpr = $secsFromInterval -f "(max(completed_at) - min(started_at))"
+    $avgExpr  = $secsFromInterval -f "(completed_at - started_at)"
     $metricsSql = @"
-SELECT count(*),
-       coalesce(sum(records_written),0),
-       round(extract(epoch from (max(completed_at) - min(started_at)))::numeric, 2),
-       round(avg(extract(epoch from (completed_at - started_at)) * 1000)::numeric, 0)
+SELECT count(*) || '|' ||
+       nvl(sum(records_written),0) || '|' ||
+       round($wallExpr, 2) || '|' ||
+       round(avg($avgExpr) * 1000, 0)
 FROM ingestion_chunk
 "@
-    $row    = Query-Psql $metricsSql
+    $row    = Query-Sql $metricsSql
     $parts  = $row -split '\|'
     $dbChunks   = $parts[0].Trim()
     $written    = [long]  $parts[1].Trim()

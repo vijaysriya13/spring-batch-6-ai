@@ -76,7 +76,8 @@ public class LocalFileDiscoveryService implements FileDiscoveryService {
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, props.getFileGlob())) {
             for (Path file : stream) {
                 if (!Files.isRegularFile(file)) continue;
-                processFile(file, props.getFileType(), props.getChunkSize(), props.isHasHeader(), created);
+                processFile(file, props.getFileType(), props.getChunkSize(), props.isHasHeader(),
+                        props.getDelimiter(), props.isHasTrailer(), created);
             }
         } catch (IOException e) {
             log.error("Failed to scan data directory {}: {}", dir, e.getMessage(), e);
@@ -97,7 +98,8 @@ public class LocalFileDiscoveryService implements FileDiscoveryService {
                     continue;
                 }
                 processFile(file, mapping.getType(),
-                        props.effectiveChunkSize(mapping), props.effectiveHasHeader(mapping), created);
+                        props.effectiveChunkSize(mapping), props.effectiveHasHeader(mapping),
+                        props.effectiveDelimiter(mapping), props.effectiveHasTrailer(mapping), created);
             }
         } catch (IOException e) {
             log.error("Failed to scan data directory {}: {}", dir, e.getMessage(), e);
@@ -106,7 +108,7 @@ public class LocalFileDiscoveryService implements FileDiscoveryService {
     }
 
     private void processFile(Path file, String fileType, int chunkSize, boolean hasHeader,
-                             List<FileManifest> created) {
+                             String delimiter, boolean hasTrailer, List<FileManifest> created) {
         try {
             // Single pass (M2): compute the SHA-256 checksum and the chunk-boundary index in one
             // read by streaming the file through a DigestInputStream into the indexer — instead of
@@ -116,7 +118,7 @@ public class LocalFileDiscoveryService implements FileDiscoveryService {
             try (InputStream raw = Files.newInputStream(file);
                  BufferedInputStream buffered = new BufferedInputStream(raw, 1 << 16);
                  DigestInputStream din = new DigestInputStream(buffered, digest)) {
-                index = lineIndexer.index(din, hasHeader, chunkSize);
+                index = lineIndexer.index(din, hasHeader, hasTrailer, chunkSize);
             }
             String checksum = HexFormat.of().formatHex(digest.digest());
 
@@ -129,6 +131,7 @@ public class LocalFileDiscoveryService implements FileDiscoveryService {
             manifest.setFileName(fileName);
             manifest.setFilePath(file.toAbsolutePath().toString());
             manifest.setFileType(fileType);
+            manifest.setDelimiter(delimiter);
             manifest.setChecksum(checksum);
             manifest.setStatus(ManifestStatus.DISCOVERED);
             manifest = manifestRepo.save(manifest);

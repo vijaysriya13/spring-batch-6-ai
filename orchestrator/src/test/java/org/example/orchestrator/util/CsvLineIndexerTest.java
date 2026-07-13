@@ -19,8 +19,13 @@ class CsvLineIndexerTest {
     private final CsvLineIndexer indexer = new CsvLineIndexer();
 
     private CsvLineIndexer.Index index(String csv, boolean hasHeader, int chunkSize) throws IOException {
+        return index(csv, hasHeader, false, chunkSize);
+    }
+
+    private CsvLineIndexer.Index index(String csv, boolean hasHeader, boolean hasTrailer, int chunkSize)
+            throws IOException {
         byte[] bytes = csv.getBytes(StandardCharsets.UTF_8);
-        return indexer.index(new ByteArrayInputStream(bytes), hasHeader, chunkSize);
+        return indexer.index(new ByteArrayInputStream(bytes), hasHeader, hasTrailer, chunkSize);
     }
 
     @Test
@@ -57,6 +62,34 @@ class CsvLineIndexerTest {
         assertEquals(1, idx.chunkBoundaryOffsets().size());
         assertEquals(0L, idx.chunkBoundaryOffsets().get(0));
         assertEquals(csv.getBytes(StandardCharsets.UTF_8).length, idx.fileLength());
+    }
+
+    @Test
+    void trailerIsExcludedFromRecordCountAndCaptured() throws IOException {
+        // header + 3 data + trailer. chunkSize large so 1 chunk.
+        String csv = "id,v\n1,a\n2,b\n3,c\nTrailer,file.csv,3\n";
+        CsvLineIndexer.Index idx = index(csv, true, true, 100);
+        assertEquals(3, idx.recordCount());                       // trailer not counted as data
+        assertEquals("Trailer,file.csv,3", idx.trailerLine());    // captured for validation
+        assertEquals(1, idx.chunkBoundaryOffsets().size());
+    }
+
+    @Test
+    void noSpuriousChunkWhenTrailerLandsOnBoundary() throws IOException {
+        // header + 4 data + trailer, chunkSize=2. Without exclusion the trailer (data index 4,
+        // a multiple of 2) would add a 3rd boundary -> a trailer-only chunk. It must not.
+        String csv = "id,v\n1,a\n2,b\n3,c\n4,d\nTrailer,file.csv,4\n";
+        CsvLineIndexer.Index idx = index(csv, true, true, 2);
+        assertEquals(4, idx.recordCount());
+        assertEquals(2, idx.chunkBoundaryOffsets().size());       // ceil(4/2) = 2, no trailer chunk
+    }
+
+    @Test
+    void trailerWithoutTrailingNewlineIsStillExcluded() throws IOException {
+        String csv = "id,v\n1,a\n2,b\nTrailer|f|2";               // pipe trailer, no final newline
+        CsvLineIndexer.Index idx = index(csv, true, true, 100);
+        assertEquals(2, idx.recordCount());
+        assertEquals("Trailer|f|2", idx.trailerLine());
     }
 
     private static boolean startsWithAt(byte[] bytes, long offset, String expected) {

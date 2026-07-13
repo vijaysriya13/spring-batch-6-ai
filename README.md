@@ -1,20 +1,20 @@
 # Distributed CSV Ingestion Service
 
-Horizontally-scalable CSV → Postgres ingestion. An **Orchestrator** discovers a CSV on a
+Horizontally-scalable CSV → Oracle ingestion. An **Orchestrator** discovers a CSV on a
 shared volume, splits it into logical line-range chunks, and persists them. Three stateless
-**Ingestion** workers compete to claim chunks via Postgres `SELECT ... FOR UPDATE SKIP
+**Ingestion** workers compete to claim chunks via Oracle `SELECT ... FOR UPDATE SKIP
 LOCKED` (so no chunk is ever processed twice), run a Spring Batch job per chunk, write to
 the `account` table, and record bad rows in `skipped_row`. Crashed pods are recovered via a
 worker heartbeat + reaper.
 
-- **Stack:** Spring Boot 4 / Spring Batch 6 / Java 21 / Postgres 16, all in Docker.
+- **Stack:** Spring Boot 4 / Spring Batch 6 / Java 21 / Oracle (Free 23ai / 19c-compatible), all in Docker.
 - **Two apps:** `orchestrator/` (owns the DB schema via Flyway) and `ingestion/` (the worker, run x3).
 
 ## Architecture
 
 ```
             ┌──────────────┐   discovers + partitions      ┌──────────────────────┐
-  CSV  ───► │ Orchestrator │ ────────────────────────────► │  Postgres            │
+  CSV  ───► │ Orchestrator │ ────────────────────────────► │  Oracle              │
  (volume)   │  - discovery │   writes file_manifest +       │  file_manifest        │
             │  - partition │   ingestion_chunk (PENDING)    │  ingestion_chunk      │
             │  - reaper    │ ◄───── heartbeat / reaper ───► │  worker_heartbeat     │
@@ -29,8 +29,8 @@ worker heartbeat + reaper.
 ## Quick start
 
 ```bash
-# 1. Start Postgres
-docker compose up -d postgres
+# 1. Start Oracle (first boot creates the DB — can take 1-2 min to become healthy)
+docker compose up -d oracle
 
 # 2. Generate the synthetic 100k-row CSV (one time) -> ./data/accounts.csv
 docker compose run --rm -e SPRING_PROFILES_ACTIVE=datagen orchestrator
@@ -48,14 +48,14 @@ docker compose logs -f ingestion
 ## Verify
 
 ```bash
-# psql helper
-alias pg='docker compose exec -T postgres psql -U ingest -d ingestion -c'
+# sqlplus helper (pipe SQL in; ';' terminates each statement)
+sql() { echo "$1;" | docker compose exec -T oracle sqlplus -s ingest/ingest@//localhost:1521/FREEPDB1; }
 
-pg "SELECT state, count(*) FROM ingestion_chunk GROUP BY state;"      # all COMPLETED
-pg "SELECT count(*) FROM account;"                                     # ~97-98k
-pg "SELECT count(*) - count(DISTINCT account_id) AS dupes FROM account;" # 0
-pg "SELECT reason, count(*) FROM skipped_row GROUP BY reason ORDER BY 2 DESC;"
-pg "SELECT worker_id, status, last_heartbeat FROM worker_heartbeat;"
+sql "SELECT state, count(*) FROM ingestion_chunk GROUP BY state"       # all COMPLETED
+sql "SELECT count(*) FROM account"                                      # ~97-98k
+sql "SELECT count(*) - count(DISTINCT account_id) AS dupes FROM account"  # 0
+sql "SELECT reason, count(*) FROM skipped_row GROUP BY reason ORDER BY 2 DESC"
+sql "SELECT worker_id, status, last_heartbeat FROM worker_heartbeat"
 ```
 
 ### Heartbeat / reaper recovery test
@@ -133,9 +133,9 @@ lives in the plan file `~/.claude/plans/tech-stack-spring-abstract-karp.md`.
 | Item | Gap | Why deferred / trigger to revisit                                                                                                                                                                                                          |
 |------|-----|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **B2** | No file-stability gate — discovery can pick up a file that is still being uploaded (partial read → wrong checksum → reprocessing). | Preferred fix is a producer-written `.ready` marker; held until the upload pipeline's contract is defined. Note: COS multipart uploads are only visible once complete, so the exposure is mainly the local-volume drop.                    |
-| **H1** | Inserts use `ON CONFLICT (pk) DO NOTHING`, so reprocessing a *corrected* file with the same PKs silently keeps the old values. | Fine for append-only daily loads. Switch to `ON CONFLICT DO UPDATE` only if data corrections become a requirement (a business-semantics decision).  What happens if there are multiple records with same PK -- currently it silently drops |
-| **M1** | A worker paused by a >`heartbeat-timeout` GC pause can have its chunk requeued and processed by another worker (duplicate *work*). | Data stays correct (`ON CONFLICT DO NOTHING`); only wasted reprocessing + an inflated `records_written` metric. Mitigate by sizing `heartbeat-timeout-seconds` above worst-case GC.                                                        |
-| **M4** | `created_at` parsed as naive `LocalDateTime` into `TIMESTAMPTZ`; numeric parsing is US-format only (`1,234.56`/`$`/EU decimals are skipped). | Acceptable while inputs are UTC + plain numerics. Define a canonical CSV timestamp/number format and parse explicitly when locales vary.                                                                                                   |
+| **H1** | Inserts use `MERGE ... WHEN NOT MATCHED THEN INSERT` (dup PK silently skipped), so reprocessing a *corrected* file with the same PKs silently keeps the old values. | Fine for append-only daily loads. Add a `WHEN MATCHED THEN UPDATE` branch only if data corrections become a requirement (a business-semantics decision).  What happens if there are multiple records with same PK -- currently it silently drops |
+| **M1** | A worker paused by a >`heartbeat-timeout` GC pause can have its chunk requeued and processed by another worker (duplicate *work*). | Data stays correct (dup PK ignored on insert); only wasted reprocessing + an inflated `records_written` metric. Mitigate by sizing `heartbeat-timeout-seconds` above worst-case GC.                                                        |
+| **M4** | `created_at` parsed as naive `LocalDateTime` into `TIMESTAMP WITH TIME ZONE`; numeric parsing is US-format only (`1,234.56`/`$`/EU decimals are skipped). | Acceptable while inputs are UTC + plain numerics. Define a canonical CSV timestamp/number format and parse explicitly when locales vary.                                                                                                   |
 | **M5** | No metrics/health endpoint — observability is INFO log lines only (no Actuator/Micrometer/Prometheus, no structured logs). | Add `spring-boot-starter-actuator` + Micrometer when a monitoring stack is wired up.                                                                                                                                                       |
 | **M6** | No retention/purge — `BATCH_JOB_*`, `ingestion_chunk`, `skipped_row`, `file_manifest` grow unbounded. | Add a scheduled purge of terminal Batch metadata and aged audit history before long-term/high-volume operation.                                                                                                                            |
 | **B3** | COS object listing ignores pagination (`>1000` objects silently dropped) and lists the whole bucket (no prefix). | Only matters once IBM COS is actually adopted; gate behind the MinIO smoke test. The COS path is currently unverified against a live bucket.                                                                                               |

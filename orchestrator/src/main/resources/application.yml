@@ -16,7 +16,7 @@ spring:
       datagen-transactions: "datagen-infra"
       datagen-purchases: "datagen-infra"
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ingestion}
+    url: ${SPRING_DATASOURCE_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
     username: ${SPRING_DATASOURCE_USERNAME:ingest}
     password: ${SPRING_DATASOURCE_PASSWORD:ingest}
   jpa:
@@ -41,17 +41,29 @@ ingestion:
     file-glob: "*.csv"
     chunk-size: 5000            # data rows per chunk (global default)
     has-header: true            # global default
+    delimiter: ","             # global default field delimiter (header/data/trailer)
+    has-trailer: false          # global default; enable per-type below
+    # Trailer format (shared across types; only the delimiter differs per type):
+    #   <marker><delim>FileName<delim>RecordCount   e.g.  Trailer|accounts.csv|97041
+    trailer-marker: "Trailer"
+    trailer-count-field-index: 2   # 0-based field holding the data-row count
     # Per-type routing: each file in data-dir is matched against the first glob that fits.
     # Unmatched files are silently skipped. Extend the system by adding entries here — no
     # code changes required anywhere else.
     file-types:
       - glob: "accounts*.csv"
         type: ACCOUNT
+        delimiter: ","
+        has-trailer: true
       - glob: "transactions*.csv"
         type: TRANSACTION
         chunk-size: 10000       # transactions are wide; larger chunks amortise JDBC overhead
+        delimiter: "|"          # transactions are pipe-delimited
+        has-trailer: true
       - glob: "purchases*.csv"
         type: PURCHASE
+        delimiter: ","
+        has-trailer: true
     # scheduling
     discovery-cron: "0 0 * * * *"        # hourly file discovery (the "every hour" requirement)
     reaper-fixed-delay-ms: 15000          # reaper tick

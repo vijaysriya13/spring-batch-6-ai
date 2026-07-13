@@ -24,13 +24,24 @@ public class PurchaseIngestionJob extends AbstractIngestionJob<Purchase> {
     private static final int FIELD_COUNT = 12;
     private static final Set<String> VALID_PAYMENT_METHODS = Set.of("CARD", "WALLET", "BANK_TRANSFER");
 
+    // MERGE ... WHEN NOT MATCHED THEN INSERT gives idempotent re-processing (formerly
+    // ON CONFLICT (purchase_id) DO NOTHING) and is safe under Spring Batch's array/batch
+    // inserts. The 12 bind parameters match preparedStatementSetter()'s column order.
     private static final String INSERT_SQL = """
-            INSERT INTO purchase (
+            MERGE INTO purchase t
+            USING (SELECT ? AS purchase_id, ? AS account_id, ? AS product_id, ? AS product_name,
+                          ? AS category, ? AS quantity, ? AS unit_price, ? AS total_amount,
+                          ? AS purchase_date, ? AS payment_method, ? AS status, ? AS created_at
+                   FROM dual) s
+               ON (t.purchase_id = s.purchase_id)
+            WHEN NOT MATCHED THEN INSERT (
                 purchase_id, account_id, product_id, product_name,
                 category, quantity, unit_price, total_amount,
                 purchase_date, payment_method, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (purchase_id) DO NOTHING
+            VALUES (
+                s.purchase_id, s.account_id, s.product_id, s.product_name,
+                s.category, s.quantity, s.unit_price, s.total_amount,
+                s.purchase_date, s.payment_method, s.status, s.created_at)
             """;
 
     public PurchaseIngestionJob(JobRepository jobRepository,
@@ -52,8 +63,8 @@ public class PurchaseIngestionJob extends AbstractIngestionJob<Purchase> {
     protected String insertSql() { return INSERT_SQL; }
 
     @Override
-    protected Purchase mapAndValidate(RawRow row) {
-        String[] t = org.example.ingestion.util.CsvFields.parse(row.rawLine());
+    protected Purchase mapAndValidate(RawRow row, char delimiter) {
+        String[] t = org.example.ingestion.util.CsvFields.parse(row.rawLine(), delimiter);
         if (t.length != FIELD_COUNT) {
             throw new RowValidationException("WRONG_COLUMN_COUNT");
         }

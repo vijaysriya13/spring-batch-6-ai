@@ -20,7 +20,7 @@ public class LeaseRenewer {
 
     private static final String RENEW_SQL = """
             UPDATE ingestion_chunk
-               SET lease_expires_at = now() + (? * interval '1 second')
+               SET lease_expires_at = SYSTIMESTAMP + NUMTODSINTERVAL(?, 'SECOND')
              WHERE state = 'IN_PROGRESS' AND claimed_by = ?
             """;
 

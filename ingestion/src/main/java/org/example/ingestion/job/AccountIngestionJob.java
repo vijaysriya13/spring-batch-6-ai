@@ -26,8 +26,25 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
     private static final int FIELD_COUNT = 36;
     private static final Set<String> VALID_STATUSES = Set.of("ACTIVE", "INACTIVE", "CLOSED", "FROZEN");
 
+    // MERGE ... WHEN NOT MATCHED THEN INSERT makes the load idempotent: a row whose
+    // account_id already exists is silently skipped (the Oracle equivalent of the former
+    // Postgres ON CONFLICT (account_id) DO NOTHING). Unlike the IGNORE_ROW_ON_DUPKEY_INDEX
+    // hint, MERGE is safe under Spring Batch's array/batch inserts. The 36 bind parameters
+    // in the USING clause are in the same column order as preparedStatementSetter().
     private static final String INSERT_SQL = """
-            INSERT INTO account (
+            MERGE INTO account t
+            USING (SELECT ? AS account_id, ? AS customer_id, ? AS first_name, ? AS last_name,
+                          ? AS email, ? AS phone, ? AS address_line1, ? AS address_line2,
+                          ? AS city, ? AS state, ? AS postal_code, ? AS country,
+                          ? AS account_type, ? AS account_status, ? AS currency, ? AS balance,
+                          ? AS available_balance, ? AS credit_limit, ? AS interest_rate, ? AS open_date,
+                          ? AS last_activity_date, ? AS close_date, ? AS branch_code, ? AS product_code,
+                          ? AS risk_score, ? AS overdraft_limit, ? AS is_active, ? AS is_dormant,
+                          ? AS kyc_status, ? AS tax_id, ? AS nationality, ? AS date_of_birth,
+                          ? AS employment_status, ? AS annual_income, ? AS created_at, ? AS updated_at
+                   FROM dual) s
+               ON (t.account_id = s.account_id)
+            WHEN NOT MATCHED THEN INSERT (
                 account_id, customer_id, first_name, last_name, email, phone,
                 address_line1, address_line2, city, state, postal_code, country,
                 account_type, account_status, currency, balance, available_balance,
@@ -35,9 +52,14 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
                 branch_code, product_code, risk_score, overdraft_limit, is_active,
                 is_dormant, kyc_status, tax_id, nationality, date_of_birth,
                 employment_status, annual_income, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (account_id) DO NOTHING
+            VALUES (
+                s.account_id, s.customer_id, s.first_name, s.last_name, s.email, s.phone,
+                s.address_line1, s.address_line2, s.city, s.state, s.postal_code, s.country,
+                s.account_type, s.account_status, s.currency, s.balance, s.available_balance,
+                s.credit_limit, s.interest_rate, s.open_date, s.last_activity_date, s.close_date,
+                s.branch_code, s.product_code, s.risk_score, s.overdraft_limit, s.is_active,
+                s.is_dormant, s.kyc_status, s.tax_id, s.nationality, s.date_of_birth,
+                s.employment_status, s.annual_income, s.created_at, s.updated_at)
             """;
 
     public AccountIngestionJob(JobRepository jobRepository,
@@ -65,8 +87,8 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
     }
 
     @Override
-    protected Account mapAndValidate(RawRow row) {
-        String[] t = org.example.ingestion.util.CsvFields.parse(row.rawLine());
+    protected Account mapAndValidate(RawRow row, char delimiter) {
+        String[] t = org.example.ingestion.util.CsvFields.parse(row.rawLine(), delimiter);
         if (t.length != FIELD_COUNT) {
             throw new RowValidationException("WRONG_COLUMN_COUNT");
         }
@@ -244,11 +266,13 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
         }
     }
 
+    // The boolean columns are NUMBER(1) in Oracle; setBoolean against a NUMBER column is not
+    // reliably supported, so write 1/0 explicitly.
     private static void setBool(PreparedStatement ps, int idx, Boolean v) throws java.sql.SQLException {
         if (v == null) {
-            ps.setNull(idx, java.sql.Types.BOOLEAN);
+            ps.setNull(idx, java.sql.Types.NUMERIC);
         } else {
-            ps.setBoolean(idx, v);
+            ps.setInt(idx, v ? 1 : 0);
         }
     }
 

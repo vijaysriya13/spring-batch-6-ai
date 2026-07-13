@@ -34,6 +34,9 @@ public class FileManifest {
     @Column(name = "file_type", nullable = false)
     private String fileType;
 
+    @Column(name = "delimiter", nullable = false)
+    private String delimiter = ",";
+
     @Column(nullable = false)
     private String checksum;
 

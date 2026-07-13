@@ -51,6 +51,10 @@ public class TransactionCsvGenerator implements ApplicationRunner {
     private int badRowPercent;
     @Value("${ingestion.orchestrator.datagen.transactions.seed:99}")
     private long seed;
+    @Value("${ingestion.orchestrator.datagen.transactions.delimiter:|}")
+    private String delimiter;
+    @Value("${ingestion.orchestrator.datagen.include-trailer:true}")
+    private boolean includeTrailer;
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
@@ -62,7 +66,7 @@ public class TransactionCsvGenerator implements ApplicationRunner {
 
         long bad = 0;
         try (BufferedWriter w = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
-            w.write(String.join(",", HEADER));
+            w.write(String.join(delimiter, HEADER));
             w.newLine();
             for (int i = 1; i <= recordCount; i++) {
                 boolean makeBad = rnd.nextInt(100) < badRowPercent;
@@ -74,9 +78,14 @@ public class TransactionCsvGenerator implements ApplicationRunner {
                 }
                 w.newLine();
             }
+            if (includeTrailer) {
+                w.write("Trailer" + delimiter + out.getFileName() + delimiter + recordCount);
+                w.newLine();
+            }
         }
-        log.info("Generated {} transaction rows ({} valid, {} deliberately invalid) -> {}",
-                recordCount, recordCount - bad, bad, out.toAbsolutePath());
+        log.info("Generated {} transaction rows ({} valid, {} deliberately invalid){} -> {}",
+                recordCount, recordCount - bad, bad,
+                includeTrailer ? " + trailer" : "", out.toAbsolutePath());
     }
 
     private String goodRow(int i, Random rnd) {
@@ -94,7 +103,7 @@ public class TransactionCsvGenerator implements ApplicationRunner {
             case 3 -> f[2] = "9999-99-99";              // BAD_TRANSACTION_DATE
             case 4 -> f[10] = "INVALID_STATUS";         // INVALID_STATUS
             case 5 -> {                                  // WRONG_COLUMN_COUNT
-                return join(f) + ",EXTRA";
+                return join(f) + delimiter + "EXTRA";
             }
         }
         return join(f);
@@ -122,8 +131,8 @@ public class TransactionCsvGenerator implements ApplicationRunner {
         };
     }
 
-    private static String join(String[] fields) {
-        StringJoiner sj = new StringJoiner(",");
+    private String join(String[] fields) {
+        StringJoiner sj = new StringJoiner(delimiter);
         for (String f : fields) sj.add(f);
         return sj.toString();
     }

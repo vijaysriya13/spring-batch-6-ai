@@ -13,5 +13,6 @@ public record ChunkWork(
         int lineCount,
         int attempts,
         long startByte,    // byte offset of the first line in this chunk
-        long endByte) {    // byte offset of the first byte AFTER this chunk (exclusive)
+        long endByte,      // byte offset of the first byte AFTER this chunk (exclusive)
+        String delimiter) {  // field delimiter for this file type (from the manifest)
 }

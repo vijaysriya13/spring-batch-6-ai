@@ -63,14 +63,17 @@ public abstract class AbstractIngestionJob<T> {
     /** Base job name (a unique runId job parameter makes each chunk run a new instance). */
     public abstract String jobName();
 
-    /** Positional INSERT for the target table; should be idempotent (ON CONFLICT DO NOTHING). */
+    /** Positional idempotent upsert for the target table (Oracle MERGE ... WHEN NOT MATCHED). */
     protected abstract String insertSql();
 
     /** Binds a mapped item onto the INSERT statement. */
     protected abstract org.springframework.batch.infrastructure.item.database.ItemPreparedStatementSetter<T> preparedStatementSetter();
 
-    /** Parses and validates one raw row; throws {@link RowValidationException} to skip it. */
-    protected abstract T mapAndValidate(RawRow row) throws RowValidationException;
+    /**
+     * Parses and validates one raw row using the file type's {@code delimiter}; throws
+     * {@link RowValidationException} to skip it.
+     */
+    protected abstract T mapAndValidate(RawRow row, char delimiter) throws RowValidationException;
 
     /** Whether input files carry a header line (skipped by the reader). */
     protected boolean hasHeader() {
@@ -93,13 +96,16 @@ public abstract class AbstractIngestionJob<T> {
         }
         ChunkAwareLineReader reader = new ChunkAwareLineReader(chunkStream, work.lineCount(), work.startLine());
 
-        ItemProcessor<RawRow, T> processor = this::mapAndValidate;
+        // Field delimiter for this file type (from the manifest); default comma if unset.
+        char delimiter = (work.delimiter() != null && !work.delimiter().isEmpty())
+                ? work.delimiter().charAt(0) : ',';
+        ItemProcessor<RawRow, T> processor = row -> mapAndValidate(row, delimiter);
 
         JdbcBatchItemWriter<T> writer = new JdbcBatchItemWriterBuilder<T>()
                 .dataSource(dataSource)
                 .sql(insertSql())
                 .itemPreparedStatementSetter(preparedStatementSetter())
-                .assertUpdates(false)   // ON CONFLICT DO NOTHING may affect 0 rows
+                .assertUpdates(false)   // dup-ignore insert may affect 0 rows
                 .build();
         writer.afterPropertiesSet();
 

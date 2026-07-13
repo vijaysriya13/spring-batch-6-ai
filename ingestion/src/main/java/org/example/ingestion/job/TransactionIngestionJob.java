@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
 import java.util.Set;
 
 /**
- * Ingestion job for TRANSACTION files. 13-column CSV → {@code transaction} table.
+ * Ingestion job for TRANSACTION files. 13-column CSV → {@code financial_transaction} table.
  * Adding this class (plus YAML entry + Flyway migration) is the entire cost of adding
  * a new file type — no changes to any core orchestration or claiming code.
  */
@@ -27,13 +27,25 @@ public class TransactionIngestionJob extends AbstractIngestionJob<Transaction> {
     private static final Set<String> VALID_STATUSES =
             Set.of("PENDING", "COMPLETED", "FAILED", "REVERSED");
 
+    // Table is `financial_transaction` (`transaction` is an Oracle reserved word). MERGE ...
+    // WHEN NOT MATCHED THEN INSERT gives idempotent re-processing (formerly ON CONFLICT
+    // (transaction_id) DO NOTHING) and is safe under Spring Batch's array/batch inserts. The
+    // 13 bind parameters in the USING clause match preparedStatementSetter()'s column order.
     private static final String INSERT_SQL = """
-            INSERT INTO transaction (
+            MERGE INTO financial_transaction t
+            USING (SELECT ? AS transaction_id, ? AS account_id, ? AS transaction_date, ? AS transaction_type,
+                          ? AS amount, ? AS currency, ? AS merchant_name, ? AS merchant_category,
+                          ? AS description, ? AS reference_number, ? AS status, ? AS channel, ? AS created_at
+                   FROM dual) s
+               ON (t.transaction_id = s.transaction_id)
+            WHEN NOT MATCHED THEN INSERT (
                 transaction_id, account_id, transaction_date, transaction_type,
                 amount, currency, merchant_name, merchant_category,
                 description, reference_number, status, channel, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (transaction_id) DO NOTHING
+            VALUES (
+                s.transaction_id, s.account_id, s.transaction_date, s.transaction_type,
+                s.amount, s.currency, s.merchant_name, s.merchant_category,
+                s.description, s.reference_number, s.status, s.channel, s.created_at)
             """;
 
     public TransactionIngestionJob(JobRepository jobRepository,
@@ -55,8 +67,8 @@ public class TransactionIngestionJob extends AbstractIngestionJob<Transaction> {
     protected String insertSql() { return INSERT_SQL; }
 
     @Override
-    protected Transaction mapAndValidate(RawRow row) {
-        String[] t = org.example.ingestion.util.CsvFields.parse(row.rawLine());
+    protected Transaction mapAndValidate(RawRow row, char delimiter) {
+        String[] t = org.example.ingestion.util.CsvFields.parse(row.rawLine(), delimiter);
         if (t.length != FIELD_COUNT) {
             throw new RowValidationException("WRONG_COLUMN_COUNT");
         }

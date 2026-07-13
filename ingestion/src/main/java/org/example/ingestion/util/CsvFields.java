@@ -26,7 +26,17 @@ public final class CsvFields {
     private CsvFields() {
     }
 
+    /** Split a record on commas (RFC-4180). Kept for callers/tests that assume comma delimiting. */
     public static String[] parse(String record) {
+        return parse(record, ',');
+    }
+
+    /**
+     * Split a record into fields on the given delimiter, honoring RFC-4180 quoting: a delimiter
+     * (or newline) inside a quoted field is literal content, {@code ""} is an escaped quote, and
+     * surrounding quotes are stripped.
+     */
+    public static String[] parse(String record, char delimiter) {
         List<String> fields = new ArrayList<>();
         StringBuilder field = new StringBuilder();
         boolean inQuotes = false;
@@ -49,7 +59,7 @@ public final class CsvFields {
             } else {
                 if (c == '"') {
                     inQuotes = true; // opening quote (surrounding quotes are not appended)
-                } else if (c == ',') {
+                } else if (c == delimiter) {
                     fields.add(field.toString());
                     field.setLength(0);
                 } else {

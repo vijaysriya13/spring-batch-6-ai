@@ -49,7 +49,7 @@ public interface IngestionChunkRepository extends JpaRepository<IngestionChunk, 
     @Transactional
     @Query(value = """
             UPDATE ingestion_chunk
-               SET state = 'FAILED', completed_at = now(),
+               SET state = 'FAILED', completed_at = SYSTIMESTAMP,
                    error_message = 'max attempts exceeded (worker died)'
              WHERE state = 'IN_PROGRESS'
                AND attempts >= :maxAttempts
@@ -65,7 +65,7 @@ public interface IngestionChunkRepository extends JpaRepository<IngestionChunk, 
             UPDATE ingestion_chunk
                SET state = 'PENDING', claimed_by = NULL, lease_expires_at = NULL
              WHERE state = 'IN_PROGRESS'
-               AND lease_expires_at < now()
+               AND lease_expires_at < SYSTIMESTAMP
                AND attempts < :maxAttempts
             """, nativeQuery = true)
     int requeueExpiredLeases(@Param("maxAttempts") int maxAttempts);
@@ -74,10 +74,10 @@ public interface IngestionChunkRepository extends JpaRepository<IngestionChunk, 
     @Transactional
     @Query(value = """
             UPDATE ingestion_chunk
-               SET state = 'FAILED', completed_at = now(),
+               SET state = 'FAILED', completed_at = SYSTIMESTAMP,
                    error_message = 'max attempts exceeded (lease expired)'
              WHERE state = 'IN_PROGRESS'
-               AND lease_expires_at < now()
+               AND lease_expires_at < SYSTIMESTAMP
                AND attempts >= :maxAttempts
             """, nativeQuery = true)
     int failExpiredLeases(@Param("maxAttempts") int maxAttempts);

@@ -1,29 +1,35 @@
 services:
-  postgres:
-    image: postgres:16
-    container_name: ingestion-postgres
+  # Local-dev database only. Production targets Oracle 19c (set SPRING_DATASOURCE_URL to the
+  # real 19c instance). The migration uses 19c-compatible SQL and was validated end-to-end on
+  # both Oracle XE 18c and Oracle Free 23ai (bracketing 19c). Oracle does not publish a freely
+  # dockerizable 19c image; this Free image is the closest current dev stand-in.
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    container_name: ingestion-oracle
     environment:
-      POSTGRES_DB: ingestion
-      POSTGRES_USER: ingest
-      POSTGRES_PASSWORD: ingest
+      ORACLE_PASSWORD: oracle        # SYS/SYSTEM password
+      APP_USER: ingest               # application schema/user, created in FREEPDB1
+      APP_USER_PASSWORD: ingest
     ports:
-      - "5433:5432"   # host 5433 -> container 5432 (5432 may be used by another project)
+      - "1521:1521"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - oradata:/opt/oracle/oradata
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ingest -d ingestion"]
-      interval: 5s
-      timeout: 3s
-      retries: 15
+      # The image ships a healthcheck.sh that returns healthy once the DB is open.
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 90s              # first boot creates the database (slow)
 
   orchestrator:
     build: ./orchestrator
     image: example/orchestrator:1.0.0
     depends_on:
-      postgres:
+      oracle:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ingestion
+      SPRING_DATASOURCE_URL: jdbc:oracle:thin:@//oracle:1521/FREEPDB1
       SPRING_DATASOURCE_USERNAME: ingest
       SPRING_DATASOURCE_PASSWORD: ingest
       INGESTION_DATA_DIR: /data
@@ -53,10 +59,10 @@ services:
     build: ./ingestion
     image: example/ingestion:1.0.0
     depends_on:
-      postgres:
+      oracle:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ingestion
+      SPRING_DATASOURCE_URL: jdbc:oracle:thin:@//oracle:1521/FREEPDB1
       SPRING_DATASOURCE_USERNAME: ingest
       SPRING_DATASOURCE_PASSWORD: ingest
       INGESTION_DATA_DIR: /data
@@ -77,4 +83,4 @@ services:
       - ./data:/data:ro
 
 volumes:
-  pgdata:
+  oradata:

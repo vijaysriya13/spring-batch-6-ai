@@ -21,10 +21,14 @@ public class HeartbeatService {
     private static final Logger log = LoggerFactory.getLogger(HeartbeatService.class);
 
     private static final String UPSERT_SQL = """
-            INSERT INTO worker_heartbeat (worker_id, status, last_heartbeat, started_at, active_chunks)
-            VALUES (?, 'ALIVE', now(), now(), ?)
-            ON CONFLICT (worker_id) DO UPDATE
-               SET status = 'ALIVE', last_heartbeat = now(), active_chunks = EXCLUDED.active_chunks
+            MERGE INTO worker_heartbeat wh
+            USING (SELECT ? AS worker_id, ? AS active_chunks FROM dual) src
+               ON (wh.worker_id = src.worker_id)
+             WHEN MATCHED THEN UPDATE
+                    SET status = 'ALIVE', last_heartbeat = SYSTIMESTAMP, active_chunks = src.active_chunks
+             WHEN NOT MATCHED THEN
+                    INSERT (worker_id, status, last_heartbeat, started_at, active_chunks)
+                    VALUES (src.worker_id, 'ALIVE', SYSTIMESTAMP, SYSTIMESTAMP, src.active_chunks)
             """;
 
     private final JdbcTemplate jdbc;

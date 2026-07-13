@@ -85,6 +85,8 @@ public class AwsS3FileDiscoveryService implements FileDiscoveryService {
         String fileType;
         int chunkSize;
         boolean hasHeader;
+        String delimiter;
+        boolean hasTrailer;
 
         if (props.getFileTypes().isEmpty()) {
             // single-type fallback: check glob and use global settings
@@ -93,6 +95,8 @@ public class AwsS3FileDiscoveryService implements FileDiscoveryService {
             fileType  = props.getFileType();
             chunkSize = props.getChunkSize();
             hasHeader = props.isHasHeader();
+            delimiter = props.getDelimiter();
+            hasTrailer = props.isHasTrailer();
         } else {
             FileTypeMapping mapping = resolveMapping(fileName);
             if (mapping == null) {
@@ -102,6 +106,8 @@ public class AwsS3FileDiscoveryService implements FileDiscoveryService {
             fileType  = mapping.getType();
             chunkSize = props.effectiveChunkSize(mapping);
             hasHeader = props.effectiveHasHeader(mapping);
+            delimiter = props.effectiveDelimiter(mapping);
+            hasTrailer = props.effectiveHasTrailer(mapping);
         }
 
         try {
@@ -111,7 +117,7 @@ public class AwsS3FileDiscoveryService implements FileDiscoveryService {
             CsvLineIndexer.Index index;
             try (InputStream raw = obj.getObjectContent();
                  DigestInputStream din = new DigestInputStream(raw, digest)) {
-                index = lineIndexer.index(din, hasHeader, chunkSize);
+                index = lineIndexer.index(din, hasHeader, hasTrailer, chunkSize);
             }
             String checksum = HexFormat.of().formatHex(digest.digest());
 
@@ -124,6 +130,7 @@ public class AwsS3FileDiscoveryService implements FileDiscoveryService {
             manifest.setFileName(fileName);
             manifest.setFilePath(key);
             manifest.setFileType(fileType);
+            manifest.setDelimiter(delimiter);
             manifest.setChecksum(checksum);
             manifest.setStatus(ManifestStatus.DISCOVERED);
             manifest = manifestRepo.save(manifest);

@@ -58,6 +58,10 @@ public class AccountCsvGenerator implements ApplicationRunner {
     private int badRowPercent;
     @Value("${ingestion.orchestrator.datagen.seed:42}")
     private long seed;
+    @Value("${ingestion.orchestrator.datagen.account.delimiter:,}")
+    private String delimiter;
+    @Value("${ingestion.orchestrator.datagen.include-trailer:true}")
+    private boolean includeTrailer;
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
@@ -69,7 +73,7 @@ public class AccountCsvGenerator implements ApplicationRunner {
 
         long bad = 0;
         try (BufferedWriter w = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
-            w.write(String.join(",", HEADER));
+            w.write(String.join(delimiter, HEADER));
             w.newLine();
             for (int i = 1; i <= recordCount; i++) {
                 boolean makeBad = rnd.nextInt(100) < badRowPercent;
@@ -81,9 +85,15 @@ public class AccountCsvGenerator implements ApplicationRunner {
                 }
                 w.newLine();
             }
+            if (includeTrailer) {
+                // Trailer<delim>FileName<delim>RecordCount (data rows only).
+                w.write("Trailer" + delimiter + out.getFileName() + delimiter + recordCount);
+                w.newLine();
+            }
         }
-        log.info("Generated {} rows ({} valid, {} deliberately invalid) -> {}",
-                recordCount, recordCount - bad, bad, out.toAbsolutePath());
+        log.info("Generated {} rows ({} valid, {} deliberately invalid){} -> {}",
+                recordCount, recordCount - bad, bad,
+                includeTrailer ? " + trailer" : "", out.toAbsolutePath());
     }
 
     private String goodRow(int i, Random rnd) {
@@ -103,7 +113,7 @@ public class AccountCsvGenerator implements ApplicationRunner {
             case 4 -> f[24] = "999";              // RISK_SCORE_OUT_OF_RANGE
             case 5 -> {                           // WRONG_COLUMN_COUNT (extra field)
                 String base = join(f);
-                return base + ",EXTRA_FIELD";
+                return base + delimiter + "EXTRA_FIELD";
             }
         }
         return join(f);
@@ -158,8 +168,8 @@ public class AccountCsvGenerator implements ApplicationRunner {
         };
     }
 
-    private static String join(String[] fields) {
-        StringJoiner sj = new StringJoiner(",");
+    private String join(String[] fields) {
+        StringJoiner sj = new StringJoiner(delimiter);
         for (String f : fields) {
             sj.add(f);
         }

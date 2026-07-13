@@ -48,6 +48,10 @@ public class PurchaseCsvGenerator implements ApplicationRunner {
     private int badRowPercent;
     @Value("${ingestion.orchestrator.datagen.purchases.seed:77}")
     private long seed;
+    @Value("${ingestion.orchestrator.datagen.purchases.delimiter:,}")
+    private String delimiter;
+    @Value("${ingestion.orchestrator.datagen.include-trailer:true}")
+    private boolean includeTrailer;
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
@@ -59,7 +63,7 @@ public class PurchaseCsvGenerator implements ApplicationRunner {
 
         long bad = 0;
         try (BufferedWriter w = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
-            w.write(String.join(",", HEADER));
+            w.write(String.join(delimiter, HEADER));
             w.newLine();
             for (int i = 1; i <= recordCount; i++) {
                 boolean makeBad = rnd.nextInt(100) < badRowPercent;
@@ -71,9 +75,14 @@ public class PurchaseCsvGenerator implements ApplicationRunner {
                 }
                 w.newLine();
             }
+            if (includeTrailer) {
+                w.write("Trailer" + delimiter + out.getFileName() + delimiter + recordCount);
+                w.newLine();
+            }
         }
-        log.info("Generated {} purchase rows ({} valid, {} deliberately invalid) -> {}",
-                recordCount, recordCount - bad, bad, out.toAbsolutePath());
+        log.info("Generated {} purchase rows ({} valid, {} deliberately invalid){} -> {}",
+                recordCount, recordCount - bad, bad,
+                includeTrailer ? " + trailer" : "", out.toAbsolutePath());
     }
 
     private String goodRow(int i, Random rnd) {
@@ -90,7 +99,7 @@ public class PurchaseCsvGenerator implements ApplicationRunner {
             case 3 -> f[9] = "GIFT_CARD";               // INVALID_PAYMENT_METHOD
             case 4 -> f[8] = "2026-13-99";              // BAD_PURCHASE_DATE
             case 5 -> {                                  // WRONG_COLUMN_COUNT
-                return join(f) + ",EXTRA";
+                return join(f) + delimiter + "EXTRA";
             }
         }
         return join(f);
@@ -120,8 +129,8 @@ public class PurchaseCsvGenerator implements ApplicationRunner {
         };
     }
 
-    private static String join(String[] fields) {
-        StringJoiner sj = new StringJoiner(",");
+    private String join(String[] fields) {
+        StringJoiner sj = new StringJoiner(delimiter);
         for (String f : fields) sj.add(f);
         return sj.toString();
     }

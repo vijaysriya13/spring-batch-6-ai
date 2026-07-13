@@ -41,7 +41,7 @@ public class BatchConfig extends DefaultBatchConfiguration {
             JobRepositoryFactoryBean factory = new JobRepositoryFactoryBean();
             factory.setDataSource(dataSource);
             factory.setTransactionManager(transactionManager);
-            factory.setDatabaseType("POSTGRES");
+            factory.setDatabaseType("ORACLE");
             factory.afterPropertiesSet();
             return factory.getObject();
         } catch (Exception e) {

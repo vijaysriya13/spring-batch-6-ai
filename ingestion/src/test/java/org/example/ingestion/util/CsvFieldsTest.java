@@ -34,4 +34,26 @@ class CsvFieldsTest {
         assertArrayEquals(new String[]{"2", "multi\nline", "ok"},
                 CsvFields.parse("2,\"multi\nline\",ok"));
     }
+
+    @Test
+    void pipeDelimitedPlainFields() {
+        assertArrayEquals(new String[]{"a", "b", "c"}, CsvFields.parse("a|b|c", '|'));
+    }
+
+    @Test
+    void pipeDelimitedQuotedFieldContainingPipe() {
+        // A literal pipe inside quotes is content, not a delimiter.
+        assertArrayEquals(new String[]{"1", "a|b", "ok"},
+                CsvFields.parse("1|\"a|b\"|ok", '|'));
+    }
+
+    @Test
+    void pipeDelimiterDoesNotSplitOnCommas() {
+        assertArrayEquals(new String[]{"x,y", "z"}, CsvFields.parse("x,y|z", '|'));
+    }
+
+    @Test
+    void pipeDelimitedPreservesEmptyFields() {
+        assertArrayEquals(new String[]{"a", "", "c"}, CsvFields.parse("a||c", '|'));
+    }
 }
