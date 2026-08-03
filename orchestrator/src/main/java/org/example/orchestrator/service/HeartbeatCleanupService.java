@@ -1,7 +1,6 @@
 package org.example.orchestrator.service;
 
 import org.example.orchestrator.configuration.OrchestratorProperties;
-import org.example.orchestrator.configuration.RequiresDatabase;
 import org.example.orchestrator.repository.WorkerHeartbeatRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,7 +15,6 @@ import java.time.temporal.ChronoUnit;
  * reuse a row), this keeps the table small.
  */
 @Service
-@RequiresDatabase
 public class HeartbeatCleanupService {
 
     private static final Logger log = LoggerFactory.getLogger(HeartbeatCleanupService.class);

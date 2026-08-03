@@ -19,8 +19,8 @@ import java.util.regex.Pattern;
  * <p>Delimiter and field positions come from {@link OrchestratorProperties}, so a change in the
  * upstream layout is a YAML edit rather than a code change. Extra trailing fields are tolerated.
  *
- * <p>This replaces the previous in-file trailer record: control totals now arrive out-of-band, and
- * the control file's existence doubles as the signal that the data file is completely written.
+ * <p>Control totals arrive out-of-band, and the control file's existence doubles as the signal
+ * that the data file is completely written.
  */
 @Component
 public class ControlFileParser {

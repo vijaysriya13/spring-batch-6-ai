@@ -3,7 +3,6 @@ package org.example.orchestrator.service;
 import org.example.orchestrator.domain.FileManifest;
 import org.example.orchestrator.service.ManifestIngestor.Routing;
 import org.example.orchestrator.configuration.OrchestratorProperties;
-import org.example.orchestrator.configuration.RequiresDatabase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -29,7 +28,6 @@ import java.util.List;
  */
 @Service
 @ConditionalOnProperty(name = "ingestion.orchestrator.file-source", havingValue = "LOCAL", matchIfMissing = true)
-@RequiresDatabase
 public class LocalFileDiscoveryService implements FileDiscoveryService {
 
     private static final Logger log = LoggerFactory.getLogger(LocalFileDiscoveryService.class);

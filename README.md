@@ -59,8 +59,7 @@ Delimiter, control extension and control field positions are all configurable un
 # 1. Start Oracle (first boot creates the DB — can take 1-2 min to become healthy)
 docker compose up -d oracle
 
-# 2. Generate a synthetic .dat + .ctl pair (one time) -> ./data/
-docker compose run --rm -e SPRING_PROFILES_ACTIVE=datagen-transactions orchestrator
+# 2. Drop a delivery pair into ./data/  (e.g. transactions_20260618.dat + .ctl)
 
 # 3. Start the orchestrator (runs Flyway, discovers + partitions the file)
 docker compose up -d orchestrator
@@ -86,7 +85,7 @@ the top of `run-local\env.ps1` if yours differ.
 docker compose up -d oracle              # the only container; provides localhost:1521/FREEPDB1
 
 .\run-local\build.ps1                    # builds both modules (-Test to run unit tests too)
-.\run-local\datagen.ps1 -Type transactions   # writes data\transactions_*.dat + .ctl (no DB needed)
+# put a .dat + .ctl pair in data\
 
 .\run-local\orchestrator.ps1                     # terminal 1 — http://localhost:8088
 .\run-local\worker.ps1 -WorkerId w1 -Port 8081   # terminal 2
@@ -154,11 +153,6 @@ scheduling, or recovery machinery:
    orchestrator `application.yml`, e.g. `{ glob: "customers*.dat", type: CUSTOMER }`. The glob
    matches the **data** file, and the `type` must match the job's `fileType()`. This is what makes
    the orchestrator stamp the discovered file with `file_type=CUSTOMER`.
-4. *(optional)* add a profile-gated `CustomerCsvGenerator` for synthetic test data — use
-   `ControlledOutput.write(...)` so it emits the `.dat` + `.ctl` pair.
-
-Any new orchestrator bean that touches the database must be annotated `@RequiresDatabase`, or the
-datagen profiles (which run with no DataSource at all) will fail at startup.
 
 ## Notes
 

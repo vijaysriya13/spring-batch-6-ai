@@ -1,7 +1,6 @@
 package org.example.orchestrator.service;
 
 import org.example.orchestrator.configuration.OrchestratorProperties;
-import org.example.orchestrator.configuration.RequiresDatabase;
 import org.example.orchestrator.domain.ChunkState;
 import org.example.orchestrator.domain.FileManifest;
 import org.example.orchestrator.domain.ManifestStatus;
@@ -27,7 +26,6 @@ import java.util.List;
  * </ol>
  */
 @Service
-@RequiresDatabase
 public class ReaperService {
 
     private static final Logger log = LoggerFactory.getLogger(ReaperService.class);

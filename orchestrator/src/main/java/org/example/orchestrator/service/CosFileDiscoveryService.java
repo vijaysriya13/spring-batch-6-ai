@@ -4,7 +4,6 @@ import com.ibm.cloud.objectstorage.services.s3.AmazonS3;
 import com.ibm.cloud.objectstorage.services.s3.model.ListObjectsV2Result;
 import com.ibm.cloud.objectstorage.services.s3.model.S3ObjectSummary;
 import org.example.orchestrator.configuration.OrchestratorProperties;
-import org.example.orchestrator.configuration.RequiresDatabase;
 import org.example.orchestrator.domain.FileManifest;
 import org.example.orchestrator.service.ManifestIngestor.Routing;
 import org.slf4j.Logger;
@@ -28,7 +27,6 @@ import java.util.Set;
  */
 @Service
 @ConditionalOnProperty(name = "ingestion.orchestrator.file-source", havingValue = "COS")
-@RequiresDatabase
 public class CosFileDiscoveryService implements FileDiscoveryService {
 
     private static final Logger log = LoggerFactory.getLogger(CosFileDiscoveryService.class);

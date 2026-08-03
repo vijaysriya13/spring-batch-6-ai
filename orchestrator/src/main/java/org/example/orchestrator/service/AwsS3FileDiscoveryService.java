@@ -5,7 +5,6 @@ import com.amazonaws.services.s3.model.ListObjectsV2Request;
 import com.amazonaws.services.s3.model.ListObjectsV2Result;
 import com.amazonaws.services.s3.model.S3ObjectSummary;
 import org.example.orchestrator.configuration.OrchestratorProperties;
-import org.example.orchestrator.configuration.RequiresDatabase;
 import org.example.orchestrator.domain.FileManifest;
 import org.example.orchestrator.service.ManifestIngestor.Routing;
 import org.slf4j.Logger;
@@ -29,7 +28,6 @@ import java.util.Set;
  */
 @Service
 @ConditionalOnProperty(name = "ingestion.orchestrator.file-source", havingValue = "AWS")
-@RequiresDatabase
 public class AwsS3FileDiscoveryService implements FileDiscoveryService {
 
     private static final Logger log = LoggerFactory.getLogger(AwsS3FileDiscoveryService.class);

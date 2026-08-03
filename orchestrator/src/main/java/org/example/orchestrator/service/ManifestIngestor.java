@@ -2,7 +2,6 @@ package org.example.orchestrator.service;
 
 import org.example.orchestrator.configuration.OrchestratorProperties;
 import org.example.orchestrator.configuration.OrchestratorProperties.FileTypeMapping;
-import org.example.orchestrator.configuration.RequiresDatabase;
 import org.example.orchestrator.domain.FileManifest;
 import org.example.orchestrator.domain.ManifestStatus;
 import org.example.orchestrator.repository.FileManifestRepository;
@@ -38,7 +37,6 @@ import java.util.Optional;
  * than ingesting none of it.
  */
 @Service
-@RequiresDatabase
 public class ManifestIngestor {
 
     private static final Logger log = LoggerFactory.getLogger(ManifestIngestor.class);

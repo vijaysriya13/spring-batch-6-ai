@@ -2,7 +2,7 @@
 #
 # Prerequisites
 #   - docker compose is running with the oracle service healthy
-#   - data/accounts.csv exists (run datagen first if not)
+#   - a data file + control file pair exists in data/
 #   - orchestrator and ingestion images are built
 #
 # Usage: .\benchmark.ps1 [-Workers 3]

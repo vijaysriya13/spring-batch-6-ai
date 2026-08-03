@@ -6,17 +6,12 @@ import org.example.orchestrator.service.ReaperService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.annotation.Profile;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/**
- * Drives the orchestrator's periodic work. Disabled under any data-generation run
- * (the {@code datagen-infra} profile, which every {@code datagen*} profile co-activates).
- */
+/** Drives the orchestrator's periodic work: file discovery, the reaper, and heartbeat cleanup. */
 @Component
-@Profile("!datagen-infra")
 public class OrchestratorScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(OrchestratorScheduler.class);

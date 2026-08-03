@@ -8,13 +8,6 @@ spring:
         # a huge file would otherwise block the reaper/cleanup ticks (dead-worker recovery stalls).
         # Give discovery, reaper, and cleanup room to run independently.
         size: 3
-  profiles:
-    # Every datagen profile co-activates datagen-infra (web-none, no DB) so the generator
-    # runs standalone and exits. Adding a new type = add its generator + one line here.
-    group:
-      datagen: "datagen-infra"
-      datagen-transactions: "datagen-infra"
-      datagen-purchases: "datagen-infra"
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
     username: ${SPRING_DATASOURCE_USERNAME:ingest}

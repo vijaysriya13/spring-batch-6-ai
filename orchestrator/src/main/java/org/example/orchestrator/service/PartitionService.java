@@ -1,6 +1,5 @@
 package org.example.orchestrator.service;
 
-import org.example.orchestrator.configuration.RequiresDatabase;
 import org.example.orchestrator.domain.ChunkState;
 import org.example.orchestrator.domain.FileManifest;
 import org.example.orchestrator.domain.IngestionChunk;
@@ -23,7 +22,6 @@ import java.util.List;
  * partitioned manifest is a no-op.
  */
 @Service
-@RequiresDatabase
 public class PartitionService {
 
     private static final Logger log = LoggerFactory.getLogger(PartitionService.class);

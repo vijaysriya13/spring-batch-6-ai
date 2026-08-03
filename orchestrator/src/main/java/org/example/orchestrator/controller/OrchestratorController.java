@@ -1,6 +1,5 @@
 package org.example.orchestrator.controller;
 
-import org.example.orchestrator.configuration.RequiresDatabase;
 import org.example.orchestrator.domain.ChunkState;
 import org.example.orchestrator.domain.FileManifest;
 import org.example.orchestrator.domain.WorkerHeartbeat;
@@ -21,7 +20,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/orchestrator")
-@RequiresDatabase
 public class OrchestratorController {
 
     private final FileDiscoveryService discoveryService;
