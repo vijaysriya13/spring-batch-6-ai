@@ -63,7 +63,7 @@ public class PurchaseIngestionJob extends AbstractIngestionJob<Purchase> {
     protected String insertSql() { return INSERT_SQL; }
 
     @Override
-    protected Purchase mapAndValidate(RawRow row, char delimiter) {
+    protected Purchase mapAndValidate(RawRow row, String delimiter) {
         String[] t = org.example.ingestion.util.CsvFields.parse(row.rawLine(), delimiter);
         if (t.length != FIELD_COUNT) {
             throw new RowValidationException("WRONG_COLUMN_COUNT");

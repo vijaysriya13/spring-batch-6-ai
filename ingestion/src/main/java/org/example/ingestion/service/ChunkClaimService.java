@@ -49,7 +49,8 @@ public class ChunkClaimService {
              WHERE id = ?
             """;
 
-    private static final String MANIFEST_SQL =
+    private static final String
+            MANIFEST_SQL =
             "SELECT file_path, file_type, delimiter FROM file_manifest WHERE id = ?";
 
     private static final String HAS_WORK_SQL = """

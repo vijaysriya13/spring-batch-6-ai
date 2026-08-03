@@ -3,7 +3,7 @@
 ```
 ┌─────────────────────────────────────────────────────────────────────────────────────────┐
 │                                                                                         │
-│   CSV Volume ──► ORCHESTRATOR ──► Oracle     ──◄── INGESTION WORKER (×3)                │
+│  Data Volume ──► ORCHESTRATOR ──► Oracle     ──◄── INGESTION WORKER (×3)                │
 │   (NFS/COS)      (singleton)       (state       (stateless, compete via                 │
 │                                    + claims)     SKIP LOCKED)                           │
 │                                                                                         │
@@ -17,7 +17,7 @@
 │ ORCHESTRATOR (port 8088)                       INGESTION WORKER (port 8080, ×3)      │
 │                                                 (docker compose --scale ingestion=3) │
 │  FileDiscoveryService                              IngestionScheduler                 │
-│    └─ Scans /data/*.csv or COS bucket               └─ Polls PENDING chunks (15s)    │
+│    └─ Scans /data/*.dat (+ .ctl) or bucket          └─ Polls PENDING chunks (15s)    │
 │    └─ SHA-256 dedup → file_manifest                                                   │
 │                                                  ChunkClaimService                   │
 │  PartitionService + CsvLineIndexer                 └─ SELECT ... SKIP LOCKED          │
@@ -86,8 +86,11 @@ Worker Heartbeat:  ALIVE ──► DEAD (reaper, heartbeat stale > timeout)
 ## End-to-End Flow
 
 ```
-1. Orchestrator scans CSV volume → SHA-256 dedup → file_manifest (DISCOVERED)
-2. CsvLineIndexer scans line byte offsets → split into chunks → INSERT chunks (PENDING)
+1. Orchestrator scans the data volume → pairs each .dat with its sibling .ctl (no .ctl = delivery
+   still in flight, skip) → SHA-256 dedup on the declared checksum → file_manifest (DISCOVERED)
+1a. Control totals verified: declared SHA-256 and record count vs. the data file.
+    Mismatch → manifest FAILED, zero chunks dispatched.
+2. CsvLineIndexer scans record byte offsets → split into chunks → INSERT chunks (PENDING)
 3. Workers poll → SELECT PENDING chunk with SKIP LOCKED → claim → IN_PROGRESS
 4. Per chunk: build Spring Batch job → read → parse → validate → INSERT into account
 5. On success → chunk COMPLETED; on failure → retry or FAILED (if max attempts)

@@ -4,6 +4,10 @@ target/
 *.iml
 .vscode/
 data/*.csv
+data/*.dat
+data/*.ctl
 !data/.gitkeep
 .env
 temp/
+# Local run overrides (datasource URL / credentials) — never commit
+config/

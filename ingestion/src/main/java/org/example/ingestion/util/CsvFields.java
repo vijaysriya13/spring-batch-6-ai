@@ -28,19 +28,29 @@ public final class CsvFields {
 
     /** Split a record on commas (RFC-4180). Kept for callers/tests that assume comma delimiting. */
     public static String[] parse(String record) {
-        return parse(record, ',');
+        return parse(record, ",");
+    }
+
+    /** Single-character convenience overload; delegates to the string form. */
+    public static String[] parse(String record, char delimiter) {
+        return parse(record, String.valueOf(delimiter));
     }
 
     /**
      * Split a record into fields on the given delimiter, honoring RFC-4180 quoting: a delimiter
      * (or newline) inside a quoted field is literal content, {@code ""} is an escaped quote, and
      * surrounding quotes are stripped.
+     *
+     * <p>The delimiter may be more than one character (e.g. {@code "|^|"}). A multi-character
+     * delimiter is matched greedily at each position, so a lone {@code '|'} in an unquoted field
+     * of a {@code |^|} file is ordinary content and does not start a new field.
      */
-    public static String[] parse(String record, char delimiter) {
+    public static String[] parse(String record, String delimiter) {
         List<String> fields = new ArrayList<>();
         StringBuilder field = new StringBuilder();
         boolean inQuotes = false;
         int n = record.length();
+        int dLen = delimiter.length();
 
         for (int i = 0; i < n; i++) {
             char c = record.charAt(i);
@@ -59,9 +69,10 @@ public final class CsvFields {
             } else {
                 if (c == '"') {
                     inQuotes = true; // opening quote (surrounding quotes are not appended)
-                } else if (c == delimiter) {
+                } else if (record.startsWith(delimiter, i)) {
                     fields.add(field.toString());
                     field.setLength(0);
+                    i += dLen - 1;  // the loop's i++ consumes the delimiter's final char
                 } else {
                     field.append(c);
                 }

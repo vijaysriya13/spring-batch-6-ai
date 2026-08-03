@@ -11,7 +11,11 @@ spring:
   flyway:
     enabled: false
   autoconfigure:
+    # Boot 4 modular autoconfigure packages. These are NOT the Boot 3
+    # org.springframework.boot.autoconfigure.* names: an exclude naming a class that is not on the
+    # classpath is silently ignored, so the old names left the DataSource wired up and datagen
+    # failed on startup wherever no database was listening.
     exclude:
-      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
-      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
-      - org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration

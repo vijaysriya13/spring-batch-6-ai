@@ -8,9 +8,6 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
-import java.io.BufferedWriter;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -19,25 +16,17 @@ import java.util.StringJoiner;
 
 /**
  * One-time synthetic data generator (active under the {@code datagen} profile). Writes a
- * 100k-row, 36-field account CSV with a configurable percentage of deliberately invalid
+ * 100k-row, 36-field account data file with a configurable percentage of deliberately invalid
  * rows so the worker's skip logic can be exercised. Each defect class is distinct so its
  * count is verifiable in the {@code skipped_row} table.
+ *
+ * <p>Output is a {@code .dat} with no header and no trailer, plus a sibling {@code .ctl}.
  */
 @Component
 @Profile("datagen")
 public class AccountCsvGenerator implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(AccountCsvGenerator.class);
-
-    private static final String[] HEADER = {
-            "account_id", "customer_id", "first_name", "last_name", "email", "phone",
-            "address_line1", "address_line2", "city", "state", "postal_code", "country",
-            "account_type", "account_status", "currency", "balance", "available_balance",
-            "credit_limit", "interest_rate", "open_date", "last_activity_date", "close_date",
-            "branch_code", "product_code", "risk_score", "overdraft_limit", "is_active",
-            "is_dormant", "kyc_status", "tax_id", "nationality", "date_of_birth",
-            "employment_status", "annual_income", "created_at", "updated_at"
-    };
 
     private static final String[] FIRST_NAMES = {"James", "Mary", "John", "Patricia", "Robert", "Jennifer", "Michael", "Linda", "David", "Elizabeth", "Priya", "Wei", "Mohammed", "Sofia", "Liam"};
     private static final String[] LAST_NAMES = {"Smith", "Johnson", "Williams", "Brown", "Jones", "Garcia", "Miller", "Davis", "Patel", "Chen", "Khan", "Nguyen", "Kim", "Singh", "Lopez"};
@@ -50,7 +39,7 @@ public class AccountCsvGenerator implements ApplicationRunner {
     private static final String[] KYC = {"VERIFIED", "PENDING", "REJECTED"};
     private static final String[] EMPLOYMENT = {"EMPLOYED", "UNEMPLOYED", "SELF_EMPLOYED", "RETIRED", "STUDENT"};
 
-    @Value("${ingestion.orchestrator.datagen.output-file:./data/accounts.csv}")
+    @Value("${ingestion.orchestrator.datagen.output-file:${INGESTION_DATA_DIR:./data}/accounts_20260618.dat}")
     private String outputFile;
     @Value("${ingestion.orchestrator.datagen.record-count:100000}")
     private int recordCount;
@@ -58,42 +47,36 @@ public class AccountCsvGenerator implements ApplicationRunner {
     private int badRowPercent;
     @Value("${ingestion.orchestrator.datagen.seed:42}")
     private long seed;
-    @Value("${ingestion.orchestrator.datagen.account.delimiter:,}")
+    @Value("${ingestion.orchestrator.delimiter:|^|}")
     private String delimiter;
-    @Value("${ingestion.orchestrator.datagen.include-trailer:true}")
-    private boolean includeTrailer;
+    @Value("${ingestion.orchestrator.control-extension:.ctl}")
+    private String controlExtension;
+    @Value("${ingestion.orchestrator.control-delimiter:|}")
+    private String controlDelimiter;
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
         Random rnd = new Random(seed);
         Path out = Path.of(outputFile);
-        if (out.getParent() != null) {
-            Files.createDirectories(out.getParent());
-        }
 
-        long bad = 0;
-        try (BufferedWriter w = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
-            w.write(String.join(delimiter, HEADER));
-            w.newLine();
+        long[] bad = {0};
+        Path control = ControlledOutput.write(out, controlExtension, controlDelimiter, w -> {
             for (int i = 1; i <= recordCount; i++) {
                 boolean makeBad = rnd.nextInt(100) < badRowPercent;
                 if (makeBad) {
-                    bad++;
+                    bad[0]++;
                     w.write(badRow(i, rnd));
                 } else {
                     w.write(goodRow(i, rnd));
                 }
                 w.newLine();
             }
-            if (includeTrailer) {
-                // Trailer<delim>FileName<delim>RecordCount (data rows only).
-                w.write("Trailer" + delimiter + out.getFileName() + delimiter + recordCount);
-                w.newLine();
-            }
-        }
-        log.info("Generated {} rows ({} valid, {} deliberately invalid){} -> {}",
-                recordCount, recordCount - bad, bad,
-                includeTrailer ? " + trailer" : "", out.toAbsolutePath());
+            return recordCount;
+        });
+
+        log.info("Generated {} rows ({} valid, {} deliberately invalid) -> {} + {}",
+                recordCount, recordCount - bad[0], bad[0],
+                out.toAbsolutePath(), control.getFileName());
     }
 
     private String goodRow(int i, Random rnd) {

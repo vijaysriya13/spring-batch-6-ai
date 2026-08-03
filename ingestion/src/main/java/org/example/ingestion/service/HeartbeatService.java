@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
  * this worker currently holds a chunk (for observability).
  */
 @Service
-public class HeartbeatService {
+public class  HeartbeatService {
 
     private static final Logger log = LoggerFactory.getLogger(HeartbeatService.class);
 

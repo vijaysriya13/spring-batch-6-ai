@@ -56,4 +56,43 @@ class CsvFieldsTest {
     void pipeDelimitedPreservesEmptyFields() {
         assertArrayEquals(new String[]{"a", "", "c"}, CsvFields.parse("a||c", '|'));
     }
+
+    // ---- multi-character delimiter (|^|), the current data-file format ----
+
+    @Test
+    void multiCharDelimiterSplitsPlainFields() {
+        assertArrayEquals(new String[]{"a", "b", "c"}, CsvFields.parse("a|^|b|^|c", "|^|"));
+    }
+
+    @Test
+    void loneDelimiterCharacterIsOrdinaryContent() {
+        // The whole point of |^|: a bare '|' in an unquoted field must not start a new field.
+        // Narrowing the delimiter to its first char would wrongly yield 5 fields here.
+        assertArrayEquals(new String[]{"a|b", "c^d", "e"},
+                CsvFields.parse("a|b|^|c^d|^|e", "|^|"));
+    }
+
+    @Test
+    void multiCharDelimiterInsideQuotesIsContent() {
+        assertArrayEquals(new String[]{"1", "a|^|b", "ok"},
+                CsvFields.parse("1|^|\"a|^|b\"|^|ok", "|^|"));
+    }
+
+    @Test
+    void multiCharDelimiterPreservesEmptyLeadingAndTrailingFields() {
+        assertArrayEquals(new String[]{"", "b", "", ""},
+                CsvFields.parse("|^|b|^||^|", "|^|"));
+    }
+
+    @Test
+    void multiCharDelimiterWithEmbeddedNewlineInsideQuotes() {
+        assertArrayEquals(new String[]{"2", "123 Main St\nApt 4", "ok"},
+                CsvFields.parse("2|^|\"123 Main St\nApt 4\"|^|ok", "|^|"));
+    }
+
+    @Test
+    void truncatedDelimiterAtEndOfRecordIsContent() {
+        // "|^" is a prefix of the delimiter but not a match; it belongs to the last field.
+        assertArrayEquals(new String[]{"a", "b|^"}, CsvFields.parse("a|^|b|^", "|^|"));
+    }
 }

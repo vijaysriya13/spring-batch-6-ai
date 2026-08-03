@@ -37,8 +37,21 @@ public class FileManifest {
     @Column(name = "delimiter", nullable = false)
     private String delimiter = ",";
 
+    /** SHA-256 of the data file, as declared by the control file (lowercase hex). */
     @Column(nullable = false)
     private String checksum;
+
+    /** Sibling control file this delivery was validated against. */
+    @Column(name = "control_file_name")
+    private String controlFileName;
+
+    /** Record count the control file declared; {@link #totalLines} is what was actually indexed. */
+    @Column(name = "declared_record_count")
+    private Long declaredRecordCount;
+
+    /** Date field from the control file, stored as delivered (no format assumed). */
+    @Column(name = "file_date")
+    private String fileDate;
 
     @Column(name = "total_lines")
     private Long totalLines;

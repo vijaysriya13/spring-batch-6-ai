@@ -4,7 +4,7 @@
 ingestion:
   orchestrator:
     datagen:
-      output-file: ${INGESTION_DATA_DIR:./data}/accounts.csv
+      output-file: ${INGESTION_DATA_DIR:./data}/accounts_20260618.dat
       record-count: 100000
       bad-row-percent: 3
       seed: 42

@@ -38,32 +38,31 @@ ingestion:
     data-dir: ${INGESTION_DATA_DIR:./data}
     # Legacy single-type fallback (used when file-types list is empty)
     file-type: ACCOUNT
-    file-glob: "*.csv"
+    file-glob: "*.dat"
     chunk-size: 5000            # data rows per chunk (global default)
-    has-header: true            # global default
-    delimiter: ","             # global default field delimiter (header/data/trailer)
-    has-trailer: false          # global default; enable per-type below
-    # Trailer format (shared across types; only the delimiter differs per type):
-    #   <marker><delim>FileName<delim>RecordCount   e.g.  Trailer|accounts.csv|97041
-    trailer-marker: "Trailer"
-    trailer-count-field-index: 2   # 0-based field holding the data-row count
+    # Data files have NO header and NO trailer; every record is a data record. Control totals
+    # arrive in a sibling control file instead (see below).
+    delimiter: "|^|"            # global default field delimiter (multi-character)
+    # Control file: same basename as the data file, control extension. Written by upstream AFTER
+    # the data file, so its presence is what marks a delivery complete — a .dat with no .ctl yet
+    # is skipped and retried on the next scan.
+    #   <date><delim><recordCount><delim><sha256>   e.g.  20260618|200000|3f9a2c...e1b7
+    control-extension: ".ctl"
+    control-delimiter: "|"
+    control-date-field-index: 0
+    control-count-field-index: 1
+    control-checksum-field-index: 2
     # Per-type routing: each file in data-dir is matched against the first glob that fits.
     # Unmatched files are silently skipped. Extend the system by adding entries here — no
     # code changes required anywhere else.
     file-types:
-      - glob: "accounts*.csv"
+      - glob: "accounts*.dat"
         type: ACCOUNT
-        delimiter: ","
-        has-trailer: true
-      - glob: "transactions*.csv"
+      - glob: "transactions*.dat"
         type: TRANSACTION
         chunk-size: 10000       # transactions are wide; larger chunks amortise JDBC overhead
-        delimiter: "|"          # transactions are pipe-delimited
-        has-trailer: true
-      - glob: "purchases*.csv"
+      - glob: "purchases*.dat"
         type: PURCHASE
-        delimiter: ","
-        has-trailer: true
     # scheduling
     discovery-cron: "0 0 * * * *"        # hourly file discovery (the "every hour" requirement)
     reaper-fixed-delay-ms: 15000          # reaper tick

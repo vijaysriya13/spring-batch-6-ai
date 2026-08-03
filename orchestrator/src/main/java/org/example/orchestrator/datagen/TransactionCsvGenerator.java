@@ -8,9 +8,6 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
-import java.io.BufferedWriter;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -18,23 +15,19 @@ import java.util.Random;
 import java.util.StringJoiner;
 
 /**
- * Generates a synthetic transaction CSV (active under the {@code datagen-transactions} profile).
- * Produces 200k rows with ~2% deliberately invalid rows, one per defect class, so the
- * worker skip logic can be verified against {@code skipped_row}.
+ * Generates a synthetic transaction data file and its control file (active under the
+ * {@code datagen-transactions} profile). Produces 200k rows with ~2% deliberately invalid rows,
+ * one per defect class, so the worker skip logic can be verified against {@code skipped_row}.
  *
- * Run via: docker compose run --rm -e SPRING_PROFILES_ACTIVE=datagen-transactions orchestrator
+ * <p>Output is a {@code .dat} with no header and no trailer, plus a sibling {@code .ctl}.
+ *
+ * Run via: run-local\datagen.ps1 -Type transactions
  */
 @Component
 @Profile("datagen-transactions")
 public class TransactionCsvGenerator implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(TransactionCsvGenerator.class);
-
-    private static final String[] HEADER = {
-            "transaction_id", "account_id", "transaction_date", "transaction_type",
-            "amount", "currency", "merchant_name", "merchant_category",
-            "description", "reference_number", "status", "channel", "created_at"
-    };
 
     private static final String[] TRANSACTION_TYPES = {"DEBIT", "CREDIT", "TRANSFER", "WITHDRAWAL", "DEPOSIT"};
     private static final String[] STATUSES          = {"PENDING", "COMPLETED", "FAILED", "REVERSED"};
@@ -43,7 +36,7 @@ public class TransactionCsvGenerator implements ApplicationRunner {
     private static final String[] CATEGORIES        = {"GROCERIES", "UTILITIES", "ENTERTAINMENT", "TRAVEL", "DINING", "HEALTH"};
     private static final String[] MERCHANTS         = {"MegaMart", "PowerGrid", "StreamFlix", "JetAir", "FoodCo", "HealthPlus"};
 
-    @Value("${ingestion.orchestrator.datagen.transactions.output-file:${INGESTION_DATA_DIR:./data}/transactions_20260618.csv}")
+    @Value("${ingestion.orchestrator.datagen.transactions.output-file:${INGESTION_DATA_DIR:./data}/transactions_20260618.dat}")
     private String outputFile;
     @Value("${ingestion.orchestrator.datagen.transactions.record-count:200000}")
     private int recordCount;
@@ -51,41 +44,36 @@ public class TransactionCsvGenerator implements ApplicationRunner {
     private int badRowPercent;
     @Value("${ingestion.orchestrator.datagen.transactions.seed:99}")
     private long seed;
-    @Value("${ingestion.orchestrator.datagen.transactions.delimiter:|}")
+    @Value("${ingestion.orchestrator.delimiter:|^|}")
     private String delimiter;
-    @Value("${ingestion.orchestrator.datagen.include-trailer:true}")
-    private boolean includeTrailer;
+    @Value("${ingestion.orchestrator.control-extension:.ctl}")
+    private String controlExtension;
+    @Value("${ingestion.orchestrator.control-delimiter:|}")
+    private String controlDelimiter;
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
         Random rnd = new Random(seed);
         Path out = Path.of(outputFile);
-        if (out.getParent() != null) {
-            Files.createDirectories(out.getParent());
-        }
 
-        long bad = 0;
-        try (BufferedWriter w = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
-            w.write(String.join(delimiter, HEADER));
-            w.newLine();
+        long[] bad = {0};
+        Path control = ControlledOutput.write(out, controlExtension, controlDelimiter, w -> {
             for (int i = 1; i <= recordCount; i++) {
                 boolean makeBad = rnd.nextInt(100) < badRowPercent;
                 if (makeBad) {
-                    bad++;
+                    bad[0]++;
                     w.write(badRow(i, rnd));
                 } else {
                     w.write(goodRow(i, rnd));
                 }
                 w.newLine();
             }
-            if (includeTrailer) {
-                w.write("Trailer" + delimiter + out.getFileName() + delimiter + recordCount);
-                w.newLine();
-            }
-        }
-        log.info("Generated {} transaction rows ({} valid, {} deliberately invalid){} -> {}",
-                recordCount, recordCount - bad, bad,
-                includeTrailer ? " + trailer" : "", out.toAbsolutePath());
+            return recordCount;
+        });
+
+        log.info("Generated {} transaction rows ({} valid, {} deliberately invalid) -> {} + {}",
+                recordCount, recordCount - bad[0], bad[0],
+                out.toAbsolutePath(), control.getFileName());
     }
 
     private String goodRow(int i, Random rnd) {

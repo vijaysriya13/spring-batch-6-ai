@@ -73,12 +73,7 @@ public abstract class AbstractIngestionJob<T> {
      * Parses and validates one raw row using the file type's {@code delimiter}; throws
      * {@link RowValidationException} to skip it.
      */
-    protected abstract T mapAndValidate(RawRow row, char delimiter) throws RowValidationException;
-
-    /** Whether input files carry a header line (skipped by the reader). */
-    protected boolean hasHeader() {
-        return true;
-    }
+    protected abstract T mapAndValidate(RawRow row, String delimiter) throws RowValidationException;
 
     // ---- job assembly ----
 
@@ -96,9 +91,11 @@ public abstract class AbstractIngestionJob<T> {
         }
         ChunkAwareLineReader reader = new ChunkAwareLineReader(chunkStream, work.lineCount(), work.startLine());
 
-        // Field delimiter for this file type (from the manifest); default comma if unset.
-        char delimiter = (work.delimiter() != null && !work.delimiter().isEmpty())
-                ? work.delimiter().charAt(0) : ',';
+        // Field delimiter for this file type (from the manifest); default comma if unset. Kept as a
+        // String: delimiters are multi-character (e.g. "|^|"), and narrowing to a char would split
+        // every row on the first character and fail the whole file with WRONG_COLUMN_COUNT.
+        String delimiter = (work.delimiter() != null && !work.delimiter().isEmpty())
+                ? work.delimiter() : ",";
         ItemProcessor<RawRow, T> processor = row -> mapAndValidate(row, delimiter);
 
         JdbcBatchItemWriter<T> writer = new JdbcBatchItemWriterBuilder<T>()

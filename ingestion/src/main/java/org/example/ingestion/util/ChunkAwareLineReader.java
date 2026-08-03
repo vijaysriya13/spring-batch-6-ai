@@ -22,8 +22,14 @@ import java.nio.charset.StandardCharsets;
  * <p><b>RFC-4180 / quote awareness (B1):</b> a record is not the same as a physical line — a
  * quoted field may contain an embedded newline, so one record can span several physical lines.
  * {@link #read()} therefore assembles a full record: it keeps appending physical lines (re-adding
- * the {@code \n} that {@code readLine()} stripped) until the double-quote count is balanced. This
- * matches the orchestrator's quote-aware chunk boundaries, so a record is never split mid-chunk.
+ * the {@code \n} that {@code readLine()} stripped) while quote state says we are still inside a
+ * quoted field. That state is carried across lines rather than recomputed, so each character is
+ * examined once. This matches the orchestrator's quote-aware chunk boundaries, so a record is
+ * never split mid-chunk.
+ *
+ * <p>The same {@code "}-toggles / {@code ""}-escapes rule is implemented by the orchestrator's
+ * {@code CsvLineIndexer} (record boundaries) and {@code CsvFields} (field splitting); all three
+ * must stay consistent.
  *
  * <p>A fresh instance is built per chunk; it holds no cross-execution state.
  */
@@ -70,9 +76,8 @@ public class ChunkAwareLineReader implements ItemStreamReader<RawRow> {
 
     /**
      * Reads one full CSV record, joining continuation physical lines while inside a quoted field.
-     * A record's quotes are balanced when the running count of {@code "} is even; if it is odd we
-     * are mid-quote and the record continues on the next physical line (whose stripped {@code \n}
-     * is re-inserted as a literal embedded newline).
+     * While quote state is open the record continues on the next physical line (whose stripped
+     * {@code \n} is re-inserted as a literal embedded newline).
      */
     private String readRecord() throws IOException {
         String first = reader.readLine();
@@ -80,24 +85,29 @@ public class ChunkAwareLineReader implements ItemStreamReader<RawRow> {
             return null;
         }
         StringBuilder record = new StringBuilder(first);
-        while (countQuotes(record) % 2 != 0) {
+        boolean inQuotes = toggleQuoteState(false, first);
+        while (inQuotes) {
             String next = reader.readLine();
             if (next == null) {
                 break; // truncated/malformed final record — emit what we have, validation will judge
             }
             record.append('\n').append(next);
+            inQuotes = toggleQuoteState(inQuotes, next);
         }
         return record.toString();
     }
 
-    private static int countQuotes(CharSequence s) {
-        int count = 0;
-        for (int i = 0; i < s.length(); i++) {
-            if (s.charAt(i) == '"') {
-                count++;
+    /**
+     * Applies one line's quotes to the running state: each {@code "} toggles, so an escaped
+     * {@code ""} toggles twice and leaves the state unchanged.
+     */
+    private static boolean toggleQuoteState(boolean inQuotes, String line) {
+        for (int i = 0; i < line.length(); i++) {
+            if (line.charAt(i) == '"') {
+                inQuotes = !inQuotes;
             }
         }
-        return count;
+        return inQuotes;
     }
 
     @Override

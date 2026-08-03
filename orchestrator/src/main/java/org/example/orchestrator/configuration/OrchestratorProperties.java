@@ -15,22 +15,24 @@ public class OrchestratorProperties {
     private String dataDir = "./data";
     /** file_type assigned to discovered files; maps to an ingestion job on the worker side. */
     private String fileType = "ACCOUNT";
-    /** Glob for files to discover within {@link #dataDir}. */
-    private String fileGlob = "*.csv";
+    /** Glob for data files to discover within {@link #dataDir}. */
+    private String fileGlob = "*.dat";
     /** Data rows per chunk. */
     private int chunkSize = 5000;
-    /** Whether the CSV has a header line (skipped when partitioning/reading). */
-    private boolean hasHeader = true;
-    /** Field delimiter for header/data/trailer (single char); stamped onto the manifest. */
-    private String delimiter = ",";
-    /** Whether the CSV has a trailer (control-total footer) record as its last line. */
-    private boolean hasTrailer = false;
+    /** Field delimiter for data files; may be multi-character. Stamped onto the manifest. */
+    private String delimiter = "|^|";
 
-    // --- trailer format (shared across types; only the delimiter differs per type) ---
-    /** Field-0 marker a trailer line must start with; blank disables the marker check. */
-    private String trailerMarker = "Trailer";
-    /** 0-based field index within the trailer holding the data-record count (e.g. Trailer|File|N). */
-    private int trailerCountFieldIndex = 2;
+    // --- control file (one per data file, same basename, different extension) ---
+    /** Extension of the sibling control file; per-type overridable. */
+    private String controlExtension = ".ctl";
+    /** Field delimiter within the control file. */
+    private String controlDelimiter = "|";
+    /** 0-based field index holding the file date. */
+    private int controlDateFieldIndex = 0;
+    /** 0-based field index holding the data-record count. */
+    private int controlCountFieldIndex = 1;
+    /** 0-based field index holding the SHA-256 checksum of the data file. */
+    private int controlChecksumFieldIndex = 2;
 
     /** Cron for periodic file discovery (the hourly schedule). */
     private String discoveryCron = "0 0 * * * *";
@@ -86,20 +88,23 @@ public class OrchestratorProperties {
     public int getChunkSize() { return chunkSize; }
     public void setChunkSize(int chunkSize) { this.chunkSize = chunkSize; }
 
-    public boolean isHasHeader() { return hasHeader; }
-    public void setHasHeader(boolean hasHeader) { this.hasHeader = hasHeader; }
-
     public String getDelimiter() { return delimiter; }
     public void setDelimiter(String delimiter) { this.delimiter = delimiter; }
 
-    public boolean isHasTrailer() { return hasTrailer; }
-    public void setHasTrailer(boolean hasTrailer) { this.hasTrailer = hasTrailer; }
+    public String getControlExtension() { return controlExtension; }
+    public void setControlExtension(String controlExtension) { this.controlExtension = controlExtension; }
 
-    public String getTrailerMarker() { return trailerMarker; }
-    public void setTrailerMarker(String trailerMarker) { this.trailerMarker = trailerMarker; }
+    public String getControlDelimiter() { return controlDelimiter; }
+    public void setControlDelimiter(String controlDelimiter) { this.controlDelimiter = controlDelimiter; }
 
-    public int getTrailerCountFieldIndex() { return trailerCountFieldIndex; }
-    public void setTrailerCountFieldIndex(int trailerCountFieldIndex) { this.trailerCountFieldIndex = trailerCountFieldIndex; }
+    public int getControlDateFieldIndex() { return controlDateFieldIndex; }
+    public void setControlDateFieldIndex(int controlDateFieldIndex) { this.controlDateFieldIndex = controlDateFieldIndex; }
+
+    public int getControlCountFieldIndex() { return controlCountFieldIndex; }
+    public void setControlCountFieldIndex(int controlCountFieldIndex) { this.controlCountFieldIndex = controlCountFieldIndex; }
+
+    public int getControlChecksumFieldIndex() { return controlChecksumFieldIndex; }
+    public void setControlChecksumFieldIndex(int controlChecksumFieldIndex) { this.controlChecksumFieldIndex = controlChecksumFieldIndex; }
 
     public String getDiscoveryCron() { return discoveryCron; }
     public void setDiscoveryCron(String discoveryCron) { this.discoveryCron = discoveryCron; }
@@ -127,19 +132,15 @@ public class OrchestratorProperties {
         return (m.getChunkSize() != null) ? m.getChunkSize() : chunkSize;
     }
 
-    /** Resolve effective hasHeader for a mapping: per-type override if set, else global default. */
-    public boolean effectiveHasHeader(FileTypeMapping m) {
-        return (m.getHasHeader() != null) ? m.getHasHeader() : hasHeader;
-    }
-
     /** Resolve effective delimiter for a mapping: per-type override if set, else global default. */
     public String effectiveDelimiter(FileTypeMapping m) {
         return (m.getDelimiter() != null && !m.getDelimiter().isEmpty()) ? m.getDelimiter() : delimiter;
     }
 
-    /** Resolve effective hasTrailer for a mapping: per-type override if set, else global default. */
-    public boolean effectiveHasTrailer(FileTypeMapping m) {
-        return (m.getHasTrailer() != null) ? m.getHasTrailer() : hasTrailer;
+    /** Resolve effective control-file extension for a mapping: per-type override, else global. */
+    public String effectiveControlExtension(FileTypeMapping m) {
+        return (m.getControlExtension() != null && !m.getControlExtension().isEmpty())
+                ? m.getControlExtension() : controlExtension;
     }
 
     /** First mapping whose {@code type} equals {@code fileType}, or null (single-type / unknown). */
@@ -152,16 +153,10 @@ public class OrchestratorProperties {
         return null;
     }
 
-    /** Effective delimiter for a manifest's file type (used by trailer parsing / manifest stamping). */
+    /** Effective delimiter for a manifest's file type (used when stamping the manifest). */
     public String delimiterForType(String fileType) {
         FileTypeMapping m = mappingForType(fileType);
         return (m != null) ? effectiveDelimiter(m) : delimiter;
-    }
-
-    /** Effective hasTrailer for a manifest's file type. */
-    public boolean hasTrailerForType(String fileType) {
-        FileTypeMapping m = mappingForType(fileType);
-        return (m != null) ? effectiveHasTrailer(m) : hasTrailer;
     }
 
     public String getFileSource() { return fileSource; }
@@ -205,18 +200,16 @@ public class OrchestratorProperties {
      * Spring Boot binds this from the {@code ingestion.orchestrator.file-types} list in YAML.
      */
     public static class FileTypeMapping {
-        /** Glob matched against the filename only (e.g. {@code "transactions*.csv"}). */
+        /** Glob matched against the data filename only (e.g. {@code "transactions*.dat"}). */
         private String glob;
         /** The file_type string routed to an ingestion job (e.g. {@code "TRANSACTION"}). */
         private String type;
         /** Override chunk-size for this type; null = use the global default. */
         private Integer chunkSize;
-        /** Override has-header for this type; null = use the global default. */
-        private Boolean hasHeader;
-        /** Field delimiter for this type (header/data/trailer); null = use the global default. */
+        /** Field delimiter for this type's data files; null = use the global default. */
         private String delimiter;
-        /** Override has-trailer for this type; null = use the global default. */
-        private Boolean hasTrailer;
+        /** Control-file extension for this type; null = use the global default. */
+        private String controlExtension;
 
         public String getGlob() { return glob; }
         public void setGlob(String glob) { this.glob = glob; }
@@ -227,13 +220,10 @@ public class OrchestratorProperties {
         public Integer getChunkSize() { return chunkSize; }
         public void setChunkSize(Integer chunkSize) { this.chunkSize = chunkSize; }
 
-        public Boolean getHasHeader() { return hasHeader; }
-        public void setHasHeader(Boolean hasHeader) { this.hasHeader = hasHeader; }
-
         public String getDelimiter() { return delimiter; }
         public void setDelimiter(String delimiter) { this.delimiter = delimiter; }
 
-        public Boolean getHasTrailer() { return hasTrailer; }
-        public void setHasTrailer(Boolean hasTrailer) { this.hasTrailer = hasTrailer; }
+        public String getControlExtension() { return controlExtension; }
+        public void setControlExtension(String controlExtension) { this.controlExtension = controlExtension; }
     }
 }
