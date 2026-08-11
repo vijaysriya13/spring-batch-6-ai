@@ -12,4 +12,6 @@ public interface DerivationRunRepository extends JpaRepository<DerivationRun, Lo
     boolean existsByBizDateAndName(LocalDate bizDate, String name);
 
     List<DerivationRun> findByState(DerivationState state);
+
+    List<DerivationRun> findByStateIn(List<DerivationState> states);
 }

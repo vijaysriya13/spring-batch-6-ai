@@ -39,10 +39,18 @@ public class DerivationRun {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
-    private DerivationState state = DerivationState.PROCESSING;
+    private DerivationState state = DerivationState.PENDING;
 
     @Column(name = "total_chunks")
     private Integer totalChunks;
+
+    /** When the first prerequisite landed — the clock the overdue window runs against. */
+    @Column(name = "waiting_since")
+    private Instant waitingSince;
+
+    /** File types still outstanding, comma-separated. Diagnostic only. */
+    @Column(name = "waiting_on")
+    private String waitingOn;
 
     @Column(name = "started_at", nullable = false)
     private Instant startedAt = Instant.now();

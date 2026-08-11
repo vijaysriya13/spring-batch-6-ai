@@ -64,6 +64,9 @@ ingestion:
     # same biz_date; the rebuild is split into key ranges over partition-table/partition-column
     # (per-derivation, because a child keyed on accounts would slice by account_id instead).
     # Adding one = an entry here plus a worker Derivation bean with a matching name.
+    # A derivation still waiting on a prerequisite after this long is flagged OVERDUE and logged
+    # at ERROR. It stays eligible, so a late feed still completes the run normally.
+    derivation-overdue-hours: 6
     derivations:
       - name: customer_name
         requires: [CUSTOMER, ACCOUNT]

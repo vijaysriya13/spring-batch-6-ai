@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Date;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -108,35 +109,103 @@ public class DerivationScheduler {
     }
 
     /**
-     * Called for each manifest that reaches COMPLETED. Evaluates every derivation that consumes
-     * the completed type, and partitions the ones whose prerequisites are now all satisfied.
+     * Called for each manifest that reaches COMPLETED: open a waiting row for every derivation
+     * that consumes this type, then evaluate everything currently waiting.
      */
     @Transactional
     public void onManifestCompleted(FileManifest manifest) {
+        registerWaiters(manifest);
+        evaluatePending();
+    }
+
+    /**
+     * Opens a PENDING run as soon as the <em>first</em> prerequisite for a date lands.
+     *
+     * <p>The row exists purely so a stall is visible: a derivation whose second feed never
+     * arrives can be seen waiting, and flagged OVERDUE. Creating it only once every prerequisite
+     * was in — the previous behaviour — meant a permanently missing feed produced no row and no
+     * signal at all.
+     */
+    private void registerWaiters(FileManifest manifest) {
+        LocalDate date = maxBizDate(props.landingTableForType(manifest.getFileType()));
+        if (date == null) {
+            return;
+        }
         for (DerivationConfig d : props.getDerivations()) {
-            if (d.getRequires().contains(manifest.getFileType())) {
-                evaluate(d, manifest.getFileType());
+            if (!d.getRequires().contains(manifest.getFileType())) {
+                continue;
+            }
+            if (runRepo.existsByBizDateAndName(date, d.getName())) {
+                continue;
+            }
+            DerivationRun run = new DerivationRun();
+            run.setBizDate(date);
+            run.setName(d.getName());
+            run.setState(DerivationState.PENDING);
+            run.setWaitingSince(Instant.now());
+            try {
+                runRepo.saveAndFlush(run);
+                log.info("Derivation {} for {} now waiting", d.getName(), date);
+            } catch (DataIntegrityViolationException race) {
+                // uq_derivation_run: another tick opened it first. Harmless.
             }
         }
     }
 
-    private void evaluate(DerivationConfig d, String triggerType) {
-        LocalDate date = maxBizDate(props.landingTableForType(triggerType));
-        if (date == null) {
+    /**
+     * Promote every waiting run whose prerequisites are now satisfied, and flag the ones that
+     * have waited too long. Runs on each reaper tick as well as on manifest completion, because
+     * a run can become overdue with no manifest event to trigger the check.
+     */
+    private void evaluatePending() {
+        List<DerivationRun> waiting =
+                runRepo.findByStateIn(List.of(DerivationState.PENDING, DerivationState.OVERDUE));
+
+        for (DerivationRun run : waiting) {
+            DerivationConfig d = configFor(run.getName());
+            if (d == null) {
+                // The derivation was removed from config; leave the row for an operator.
+                continue;
+            }
+            List<String> missing = d.getRequires().stream()
+                    .filter(t -> !ready(t, run.getBizDate()))
+                    .sorted()
+                    .toList();
+
+            if (missing.isEmpty()) {
+                partition(d, run);
+            } else {
+                run.setWaitingOn(String.join(",", missing));
+                flagOverdueIfStale(run, missing);
+                runRepo.save(run);
+            }
+        }
+    }
+
+    /**
+     * OVERDUE is a visibility state, not a terminal one — the run stays in the waiting set, so a
+     * feed that turns up late still completes it normally. Logged once, at the transition.
+     */
+    private void flagOverdueIfStale(DerivationRun run, List<String> missing) {
+        if (run.getState() == DerivationState.OVERDUE || run.getWaitingSince() == null) {
             return;
         }
-        List<String> missing = d.getRequires().stream()
-                .filter(t -> !ready(t, date))
-                .sorted()
-                .toList();
-        if (!missing.isEmpty()) {
-            log.info("Derivation {} for {} waiting on {}", d.getName(), date, missing);
-            return;
+        Duration waited = Duration.between(run.getWaitingSince(), Instant.now());
+        if (waited.toHours() >= props.getDerivationOverdueHours()) {
+            run.setState(DerivationState.OVERDUE);
+            log.error("Derivation {} for {} is OVERDUE: waited {}h{}m for {}",
+                    run.getName(), run.getBizDate(),
+                    waited.toHours(), waited.toMinutesPart(), missing);
         }
-        if (runRepo.existsByBizDateAndName(date, d.getName())) {
-            return;
+    }
+
+    private DerivationConfig configFor(String name) {
+        for (DerivationConfig d : props.getDerivations()) {
+            if (d.getName().equals(name)) {
+                return d;
+            }
         }
-        partition(d, date);
+        return null;
     }
 
     /**
@@ -162,17 +231,12 @@ public class DerivationScheduler {
         return v == null ? null : v.toLocalDate();
     }
 
-    private void partition(DerivationConfig d, LocalDate date) {
-        DerivationRun run = new DerivationRun();
-        run.setBizDate(date);
-        run.setName(d.getName());
+    /** Every prerequisite is in: split the rebuild into claimable key ranges. */
+    private void partition(DerivationConfig d, DerivationRun run) {
+        LocalDate date = run.getBizDate();
         run.setState(DerivationState.PROCESSING);
-        try {
-            run = runRepo.saveAndFlush(run);
-        } catch (DataIntegrityViolationException race) {
-            // uq_derivation_run: another tick created it first. Harmless.
-            return;
-        }
+        run.setWaitingOn(null);
+        run.setStartedAt(Instant.now());
 
         MapSqlParameterSource p = new MapSqlParameterSource()
                 .addValue("d", Date.valueOf(date))
@@ -232,6 +296,10 @@ public class DerivationScheduler {
      */
     @Transactional
     public void reapAndRollUp() {
+        // A run can become overdue with no manifest event to trigger the check, so readiness and
+        // staleness are re-evaluated on every tick, not only on completion.
+        evaluatePending();
+
         int max = props.getMaxAttempts();
         int requeued = chunkRepo.requeueExpiredLeases(max);
         int failed = chunkRepo.failExpiredLeases(max);

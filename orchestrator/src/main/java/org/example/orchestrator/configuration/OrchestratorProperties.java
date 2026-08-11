@@ -49,6 +49,12 @@ public class OrchestratorProperties {
     private int heartbeatRetentionHours = 24;
 
     /**
+     * A derivation still waiting on a prerequisite after this long is flagged OVERDUE and logged
+     * at ERROR. Visibility only — it stays eligible, so a late feed still completes it.
+     */
+    private int derivationOverdueHours = 6;
+
+    /**
      * Per-file-type routing rules. When non-empty, each file found in {@link #dataDir} is
      * matched against the first entry whose glob matches the filename; unmatched files are
      * silently ignored. When empty, falls back to the single {@link #fileType}/{@link #fileGlob}.
@@ -130,6 +136,9 @@ public class OrchestratorProperties {
 
     public int getHeartbeatRetentionHours() { return heartbeatRetentionHours; }
     public void setHeartbeatRetentionHours(int heartbeatRetentionHours) { this.heartbeatRetentionHours = heartbeatRetentionHours; }
+
+    public int getDerivationOverdueHours() { return derivationOverdueHours; }
+    public void setDerivationOverdueHours(int derivationOverdueHours) { this.derivationOverdueHours = derivationOverdueHours; }
 
     public List<FileTypeMapping> getFileTypes() { return fileTypes; }
     public void setFileTypes(List<FileTypeMapping> fileTypes) { this.fileTypes = fileTypes; }
