@@ -2,6 +2,8 @@ package org.example.ingestion.scheduler;
 
 import org.example.ingestion.service.ChunkClaimService;
 import org.example.ingestion.service.ControlState;
+import org.example.ingestion.service.DerivationChunkClaimService;
+import org.example.ingestion.service.DerivationRunner;
 import org.example.ingestion.service.IngestionRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,13 +23,19 @@ public class IngestionScheduler {
 
     private final ChunkClaimService claimService;
     private final IngestionRunner runner;
+    private final DerivationChunkClaimService derivationClaimService;
+    private final DerivationRunner derivationRunner;
     private final ControlState control;
 
     public IngestionScheduler(ChunkClaimService claimService,
                               IngestionRunner runner,
+                              DerivationChunkClaimService derivationClaimService,
+                              DerivationRunner derivationRunner,
                               ControlState control) {
         this.claimService = claimService;
         this.runner = runner;
+        this.derivationClaimService = derivationClaimService;
+        this.derivationRunner = derivationRunner;
         this.control = control;
     }
 
@@ -42,6 +50,16 @@ public class IngestionScheduler {
             }
         } catch (Exception e) {
             log.warn("Poll failed: {}", e.getMessage());
+        }
+        // Derivation chunks are claimed the same way but drained synchronously on the scheduler
+        // thread: they are DB-to-DB work with no Spring Batch job to launch, and SKIP LOCKED
+        // already spreads them across pods.
+        try {
+            if (derivationClaimService.hasClaimableWork()) {
+                derivationRunner.drain();
+            }
+        } catch (Exception e) {
+            log.warn("Derivation poll failed: {}", e.getMessage());
         }
     }
 }

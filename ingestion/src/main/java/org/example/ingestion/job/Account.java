@@ -8,7 +8,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
-/** Typed representation of one account CSV row (36 fields). */
+/** Typed representation of one account row (37 fields). */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -49,4 +49,5 @@ public class Account {
     private BigDecimal annualIncome;   // 34
     private LocalDateTime createdAt;   // 35
     private LocalDateTime updatedAt;   // 36
+    private LocalDate bizDate;         // 37 — feed handoff date; part of the primary key
 }

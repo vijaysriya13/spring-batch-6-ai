@@ -51,11 +51,25 @@ ingestion:
     file-types:
       - glob: "accounts*.dat"
         type: ACCOUNT
+        landing-table: account
+      - glob: "customers*.dat"
+        type: CUSTOMER
+        landing-table: customer
       - glob: "transactions*.dat"
         type: TRANSACTION
         chunk-size: 10000       # transactions are wide; larger chunks amortise JDBC overhead
       - glob: "purchases*.dat"
         type: PURCHASE
+    # Derived tables. Each fires once every `requires` type has a COMPLETED load carrying the
+    # same biz_date; the rebuild is split into key ranges over partition-table/partition-column
+    # (per-derivation, because a child keyed on accounts would slice by account_id instead).
+    # Adding one = an entry here plus a worker Derivation bean with a matching name.
+    derivations:
+      - name: customer_name
+        requires: [CUSTOMER, ACCOUNT]
+        partition-table: customer
+        partition-column: customer_nbr
+        chunk-size: 50000
     # scheduling
     discovery-cron: "0 0 * * * *"        # hourly file discovery (the "every hour" requirement)
     reaper-fixed-delay-ms: 15000          # reaper tick

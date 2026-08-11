@@ -33,13 +33,16 @@ public class ReaperService {
     private final OrchestratorProperties props;
     private final IngestionChunkRepository chunkRepo;
     private final FileManifestRepository manifestRepo;
+    private final DerivationScheduler derivationScheduler;
 
     public ReaperService(OrchestratorProperties props,
                          IngestionChunkRepository chunkRepo,
-                         FileManifestRepository manifestRepo) {
+                         FileManifestRepository manifestRepo,
+                         DerivationScheduler derivationScheduler) {
         this.props = props;
         this.chunkRepo = chunkRepo;
         this.manifestRepo = manifestRepo;
+        this.derivationScheduler = derivationScheduler;
     }
 
     @Transactional
@@ -62,6 +65,9 @@ public class ReaperService {
         }
 
         rollUpManifests();
+        // Derived tables hang off manifest completion; recovering their chunks and closing out
+        // finished runs happens on the same tick as everything else.
+        derivationScheduler.reapAndRollUp();
     }
 
     private void rollUpManifests() {
@@ -84,6 +90,9 @@ public class ReaperService {
             manifestRepo.save(m);
             log.info("Manifest {} ({}) -> {} ({} completed, {} failed of {})",
                     m.getId(), m.getFileName(), m.getStatus(), completed, failed, total);
+            if (m.getStatus() == ManifestStatus.COMPLETED) {
+                derivationScheduler.onManifestCompleted(m);
+            }
         }
     }
 }

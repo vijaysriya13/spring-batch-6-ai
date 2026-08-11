@@ -23,14 +23,17 @@ import java.util.Set;
 @Component
 public class AccountIngestionJob extends AbstractIngestionJob<Account> {
 
-    private static final int FIELD_COUNT = 36;
+    private static final int FIELD_COUNT = 37;
     private static final Set<String> VALID_STATUSES = Set.of("ACTIVE", "INACTIVE", "CLOSED", "FROZEN");
 
-    // MERGE ... WHEN NOT MATCHED THEN INSERT makes the load idempotent: a row whose
-    // account_id already exists is silently skipped (the Oracle equivalent of the former
-    // Postgres ON CONFLICT (account_id) DO NOTHING). Unlike the IGNORE_ROW_ON_DUPKEY_INDEX
-    // hint, MERGE is safe under Spring Batch's array/batch inserts. The 36 bind parameters
-    // in the USING clause are in the same column order as preparedStatementSetter().
+    // MERGE ... WHEN NOT MATCHED THEN INSERT makes the load idempotent: a row whose key
+    // already exists is silently skipped. Unlike the IGNORE_ROW_ON_DUPKEY_INDEX hint, MERGE is
+    // safe under Spring Batch's array/batch inserts. The 37 bind parameters in the USING clause
+    // are in the same column order as preparedStatementSetter().
+    //
+    // The ON clause MUST include biz_date. The table is append-only (one slice per feed date),
+    // so matching on account_id alone would find day one's row on day two, insert nothing, and
+    // leave the derivation gate waiting forever — a successful-looking load with no new data.
     private static final String INSERT_SQL = """
             MERGE INTO account t
             USING (SELECT ? AS account_id, ? AS customer_id, ? AS first_name, ? AS last_name,
@@ -41,9 +44,10 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
                           ? AS last_activity_date, ? AS close_date, ? AS branch_code, ? AS product_code,
                           ? AS risk_score, ? AS overdraft_limit, ? AS is_active, ? AS is_dormant,
                           ? AS kyc_status, ? AS tax_id, ? AS nationality, ? AS date_of_birth,
-                          ? AS employment_status, ? AS annual_income, ? AS created_at, ? AS updated_at
+                          ? AS employment_status, ? AS annual_income, ? AS created_at, ? AS updated_at,
+                          ? AS biz_date
                    FROM dual) s
-               ON (t.account_id = s.account_id)
+               ON (t.account_id = s.account_id AND t.biz_date = s.biz_date)
             WHEN NOT MATCHED THEN INSERT (
                 account_id, customer_id, first_name, last_name, email, phone,
                 address_line1, address_line2, city, state, postal_code, country,
@@ -51,7 +55,7 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
                 credit_limit, interest_rate, open_date, last_activity_date, close_date,
                 branch_code, product_code, risk_score, overdraft_limit, is_active,
                 is_dormant, kyc_status, tax_id, nationality, date_of_birth,
-                employment_status, annual_income, created_at, updated_at)
+                employment_status, annual_income, created_at, updated_at, biz_date)
             VALUES (
                 s.account_id, s.customer_id, s.first_name, s.last_name, s.email, s.phone,
                 s.address_line1, s.address_line2, s.city, s.state, s.postal_code, s.country,
@@ -59,7 +63,7 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
                 s.credit_limit, s.interest_rate, s.open_date, s.last_activity_date, s.close_date,
                 s.branch_code, s.product_code, s.risk_score, s.overdraft_limit, s.is_active,
                 s.is_dormant, s.kyc_status, s.tax_id, s.nationality, s.date_of_birth,
-                s.employment_status, s.annual_income, s.created_at, s.updated_at)
+                s.employment_status, s.annual_income, s.created_at, s.updated_at, s.biz_date)
             """;
 
     public AccountIngestionJob(JobRepository jobRepository,
@@ -140,6 +144,8 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
         a.setAnnualIncome(decimal(t[33], "NON_NUMERIC_ANNUAL_INCOME"));
         a.setCreatedAt(dateTime(t[34], "BAD_CREATED_AT", true));
         a.setUpdatedAt(dateTime(t[35], "BAD_UPDATED_AT", true));
+        // Mandatory: biz_date is both the partition key and what the derivation gate keys off.
+        a.setBizDate(date(t[36], "BAD_BIZ_DATE", false));
         return a;
     }
 
@@ -182,7 +188,8 @@ public class AccountIngestionJob extends AbstractIngestionJob<Account> {
             ps.setObject(i++, a.getEmploymentStatus());
             setBigDecimal(ps, i++, a.getAnnualIncome());
             setDateTime(ps, i++, a.getCreatedAt());
-            setDateTime(ps, i, a.getUpdatedAt());
+            setDateTime(ps, i++, a.getUpdatedAt());
+            setDate(ps, i, a.getBizDate());
         };
     }
 

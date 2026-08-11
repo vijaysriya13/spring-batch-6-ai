@@ -55,6 +55,13 @@ public class OrchestratorProperties {
      */
     private List<FileTypeMapping> fileTypes = new ArrayList<>();
 
+    /**
+     * Derived tables and what each waits on. Declared here rather than in the worker because
+     * the orchestrator decides <em>when</em> a derivation runs; the worker owns <em>how</em>.
+     * The two modules share no code, so the split falls out naturally.
+     */
+    private List<DerivationConfig> derivations = new ArrayList<>();
+
     /** File source backend: LOCAL (shared volume) or COS (IBM Cloud Object Storage). */
     private String fileSource = "LOCAL";
 
@@ -126,6 +133,19 @@ public class OrchestratorProperties {
 
     public List<FileTypeMapping> getFileTypes() { return fileTypes; }
     public void setFileTypes(List<FileTypeMapping> fileTypes) { this.fileTypes = fileTypes; }
+
+    public List<DerivationConfig> getDerivations() { return derivations; }
+    public void setDerivations(List<DerivationConfig> derivations) { this.derivations = derivations; }
+
+    /** Landing table for a file type, or null when the type is unknown or unmapped. */
+    public String landingTableForType(String fileType) {
+        for (FileTypeMapping m : fileTypes) {
+            if (m.getType() != null && m.getType().equals(fileType)) {
+                return m.getLandingTable();
+            }
+        }
+        return null;
+    }
 
     /** Resolve effective chunkSize for a mapping: per-type override if set, else global default. */
     public int effectiveChunkSize(FileTypeMapping m) {
@@ -210,9 +230,14 @@ public class OrchestratorProperties {
         private String delimiter;
         /** Control-file extension for this type; null = use the global default. */
         private String controlExtension;
+        /** Table this type lands into. Lets a derivation gate resolve MAX(biz_date) for it. */
+        private String landingTable;
 
         public String getGlob() { return glob; }
         public void setGlob(String glob) { this.glob = glob; }
+
+        public String getLandingTable() { return landingTable; }
+        public void setLandingTable(String landingTable) { this.landingTable = landingTable; }
 
         public String getType() { return type; }
         public void setType(String type) { this.type = type; }
@@ -225,5 +250,40 @@ public class OrchestratorProperties {
 
         public String getControlExtension() { return controlExtension; }
         public void setControlExtension(String controlExtension) { this.controlExtension = controlExtension; }
+    }
+
+    /**
+     * A derived table: what it waits on, and how its rebuild is split into chunks.
+     *
+     * <p>{@code partitionTable}/{@code partitionColumn} are per-derivation because the scheduler
+     * cannot infer them — a child keyed on accounts would slice by {@code account.account_id},
+     * not {@code customer.customer_nbr}.
+     */
+    public static class DerivationConfig {
+        /** Must match a worker {@code Derivation} bean's {@code name()}. */
+        private String name;
+        /** File types that must have completed for the same biz_date before this can run. */
+        private List<String> requires = new ArrayList<>();
+        /** Table whose key space is split into chunks. */
+        private String partitionTable;
+        /** Column used for the half-open range predicate. */
+        private String partitionColumn;
+        /** Target rows per chunk; the bucket count is derived from the day's row count. */
+        private int chunkSize = 50_000;
+
+        public String getName() { return name; }
+        public void setName(String name) { this.name = name; }
+
+        public List<String> getRequires() { return requires; }
+        public void setRequires(List<String> requires) { this.requires = requires; }
+
+        public String getPartitionTable() { return partitionTable; }
+        public void setPartitionTable(String partitionTable) { this.partitionTable = partitionTable; }
+
+        public String getPartitionColumn() { return partitionColumn; }
+        public void setPartitionColumn(String partitionColumn) { this.partitionColumn = partitionColumn; }
+
+        public int getChunkSize() { return chunkSize; }
+        public void setChunkSize(int chunkSize) { this.chunkSize = chunkSize; }
     }
 }
